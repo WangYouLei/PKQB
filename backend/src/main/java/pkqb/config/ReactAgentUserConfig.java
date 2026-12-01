@@ -16,6 +16,7 @@ import pkqb.service.DashScopeRerankService;
 import pkqb.service.RagDataIsolationService;
 
 import java.util.List;
+import java.util.Map;
 
 @Component
 @Slf4j
@@ -261,15 +262,15 @@ public class ReactAgentUserConfig {
     /**
      * 创建单辅助模型Agent（一个主模型 + 一个辅助模型）
      */
-    private Agent createSingleAssistantAgent(String apiKey, ModelsEntity mainModel, ModelsEntity assistantModel) {
+    private Agent createSingleAssistantAgent(Map<String, String> channelKeys, ModelsEntity mainModel, ModelsEntity assistantModel) {
         log.info("[多模型Agent] 创建单辅助模型Agent，主模型: {}, 辅助模型: {}",
                 mainModel.getModelName(), assistantModel.getModelName());
 
         ModelProvider mainProvider = modelProviderFactory.getProvider(mainModel);
         ModelProvider assistantProvider = modelProviderFactory.getProvider(assistantModel);
 
-        ChatModel mainChatModel = mainProvider.createChatModel(apiKey, mainModel);
-        ChatModel assistantChatModel = assistantProvider.createChatModel(apiKey, assistantModel);
+        ChatModel mainChatModel = mainProvider.createChatModel(resolveKey(channelKeys, mainModel), mainModel);
+        ChatModel assistantChatModel = assistantProvider.createChatModel(resolveKey(channelKeys, assistantModel), assistantModel);
 
         ReactAgent assistantAgent = ReactAgent.builder()
                 .name("assistant_model_1")
@@ -295,10 +296,10 @@ public class ReactAgentUserConfig {
     /**
      * 创建辅助模型ReactAgent
      */
-    private ReactAgent createAssistantReactAgent(String apiKey, ModelsEntity model, int index) {
+    private ReactAgent createAssistantReactAgent(Map<String, String> channelKeys, ModelsEntity model, int index) {
         log.info("[多模型Agent] 创建辅助模型Agent {}: {}", index, model.getModelName());
         ModelProvider provider = modelProviderFactory.getProvider(model);
-        ChatModel chatModel = provider.createChatModel(apiKey, model);
+        ChatModel chatModel = provider.createChatModel(resolveKey(channelKeys, model), model);
 
         return ReactAgent.builder()
                 .name("assistant_model_" + index)
@@ -306,6 +307,30 @@ public class ReactAgentUserConfig {
                 .instruction(ASSISTANT_AGENT_INSTRUCTION)
                 .outputKey("assistant_" + index + "_response")
                 .build();
+    }
+
+    /**
+     * 从「渠道编码 -> 用户 API Key」映射中取出该模型所属渠道的 Key。
+     * 若该渠道没有可用 Key，则回退到任意一个非空 Key（多模型模式下工厂已做过可用性过滤）。
+     */
+    private String resolveKey(Map<String, String> channelKeys, ModelsEntity model) {
+        if (model == null) {
+            return channelKeys.values().stream()
+                    .filter(key -> key != null && !key.isEmpty())
+                    .findFirst()
+                    .orElse(null);
+        }
+        String channel = model.getModelChannelEnum().getCode();
+        String key = channelKeys.get(channel);
+        if (key != null && !key.isEmpty()) {
+            return key;
+        }
+        String fallback = channelKeys.values().stream()
+                .filter(k -> k != null && !k.isEmpty())
+                .findFirst()
+                .orElse(null);
+        log.warn("[多模型Agent] 渠道 {} 没有可用的 API Key，回退使用其他渠道的 Key", channel);
+        return fallback;
     }
 
     private SummarizationHook createUserSummarizationHook(ChatModel chatModel) {
