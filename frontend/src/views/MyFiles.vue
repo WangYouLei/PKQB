@@ -233,7 +233,7 @@
               <span class="question-num">第 {{ currentQuestionIndex + 1 }} 题</span>
               <span class="question-type">{{ getTypeLabel(questions[currentQuestionIndex]?.questionType) }}</span>
             </div>
-            <div class="question-text">{{ questions[currentQuestionIndex]?.questionText }}</div>
+            <div class="question-text"><QuestionMath :text="questions[currentQuestionIndex]?.questionText" /></div>
             <template v-if="questions[currentQuestionIndex]?.resources?.length">
               <img v-for="img in getQuestionImages(questions[currentQuestionIndex].resources)" :key="img.url" :src="img.url" class="question-image" />
             </template>
@@ -251,7 +251,7 @@
                 @click="selectAnswer(String.fromCharCode(65 + oi))"
               >
                 <span class="option-label">{{ String.fromCharCode(65 + oi) }}.</span>
-                <span class="option-text">{{ opt }}</span>
+                <QuestionMath class="option-text" :text="optionDisplayText(opt, oi)" />
                 <img v-if="getOptionImage(questions[currentQuestionIndex]?.resources, String.fromCharCode(65 + oi))" :src="getOptionImage(questions[currentQuestionIndex]?.resources, String.fromCharCode(65 + oi))!" class="option-image" />
               </div>
             </div>
@@ -279,13 +279,13 @@
             <!-- 显示答案和解析 -->
             <div v-if="showAnswer" class="answer-section">
               <div class="your-answer" :class="{ correct: isCurrentAnswerCorrect() }">
-                你的答案: {{ getUserAnswer() || '未作答' }}
+                你的答案: <QuestionMath :text="getUserAnswer() || '未作答'" />
               </div>
               <div class="correct-answer">
-                正确答案: {{ getCorrectAnswer(questions[currentQuestionIndex]) }}
+                正确答案: <QuestionMath :text="getCorrectAnswer(questions[currentQuestionIndex])" />
               </div>
               <div v-if="questions[currentQuestionIndex]?.explanation" class="question-explanation">
-                解析: {{ questions[currentQuestionIndex].explanation }}
+                解析: <QuestionMath :text="questions[currentQuestionIndex].explanation" />
               </div>
             </div>
 
@@ -331,21 +331,21 @@
                 <span class="question-num">第 {{ idx + 1 }} 题</span>
                 <span class="question-type">{{ getTypeLabel(q.questionType) }}</span>
               </div>
-              <div class="question-text">{{ q.questionText }}</div>
+              <div class="question-text"><QuestionMath :text="q.questionText" /></div>
               <template v-if="q.resources?.length">
                 <img v-for="img in getQuestionImages(q.resources)" :key="img.url" :src="img.url" class="question-image" />
               </template>
               <div v-if="getOptions(q).length" class="question-options">
                 <div v-for="(opt, oi) in getOptions(q)" :key="oi" class="option">
-                  {{ String.fromCharCode(65 + oi) }}. {{ opt }}
+                  {{ String.fromCharCode(65 + oi) }}. <QuestionMath :text="optionDisplayText(opt, oi)" />
                   <img v-if="getOptionImage(q.resources, String.fromCharCode(65 + oi))" :src="getOptionImage(q.resources, String.fromCharCode(65 + oi))!" class="option-image" />
                 </div>
               </div>
-              <div class="question-answer">答案: {{ formatAnswer(q) }}</div>
-              <div v-if="q.explanation" class="question-explanation">解析: {{ q.explanation }}</div>
+              <div class="question-answer">答案: <QuestionMath :text="formatAnswer(q)" /></div>
+              <div v-if="q.explanation" class="question-explanation">解析: <QuestionMath :text="q.explanation" /></div>
               <div v-if="q.calculationStepsJson" class="question-steps">
                 <div>计算步骤:</div>
-                <div v-for="(step, si) in parseJson(q.calculationStepsJson)" :key="si">{{ si + 1 }}. {{ step }}</div>
+                <div v-for="(step, si) in parseJson(q.calculationStepsJson)" :key="si">{{ si + 1 }}. <QuestionMath :text="step" /></div>
               </div>
             </div>
           </div>
@@ -457,6 +457,8 @@
 </template>
 
 <script setup lang="ts">
+import QuestionMath from '../components/QuestionMath.vue'
+import { optionDisplayText } from '../utils/questionMath'
 import { ref, onMounted, reactive, watch, computed } from 'vue'
 import { apiGetMyFiles, apiGetMyRubrics, apiGetQuestionsByRubricId, apiUpdateRubric, apiDeleteRubric, apiGenerateRubricHtml, apiDeleteFile, apiAiSolveQuestion, apiBatchSaveQuestions, apiAddWrongQuestion, apiBatchDeleteRubrics, apiBatchDeleteFiles } from '@/api'
 import type { HtmlFileItem, RubricItem, RubricQuestion } from '@/types'

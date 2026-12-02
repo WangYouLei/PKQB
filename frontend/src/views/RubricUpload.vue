@@ -76,7 +76,7 @@
         
         <!-- 题目内容 -->
         <template v-if="!editMode">
-          <div class="question-text">{{ q.question }}</div>
+          <div class="question-text"><QuestionMath :text="q.question" /></div>
           <template v-if="q.resources?.length">
             <img v-for="img in getQuestionImages(q.resources)" :key="img.url" :src="img.url" class="question-image" />
           </template>
@@ -102,7 +102,7 @@
         <div v-if="q.options && q.options.length" class="question-options">
           <template v-if="!editMode">
             <div v-for="(opt, oi) in q.options" :key="oi" class="option-item">
-              <span class="option-text">{{ opt }}</span>
+              <QuestionMath class="option-text" :text="opt" />
               <img v-if="getOptionImage(q.resources, String.fromCharCode(65 + oi))" :src="getOptionImage(q.resources, String.fromCharCode(65 + oi))!" class="option-image" />
             </div>
           </template>
@@ -128,7 +128,7 @@
         <div v-if="!editMode && q.questionType === 'calculation' && q.calculationSteps && q.calculationSteps.length" class="calculation-steps">
           <strong>计算步骤：</strong>
           <div v-for="(step, si) in q.calculationSteps" :key="si" class="step-item">
-            {{ si + 1 }}. {{ step }}
+            {{ si + 1 }}. <QuestionMath :text="step" />
           </div>
         </div>
         <div v-else-if="editMode && q.questionType === 'calculation'" class="form-group">
@@ -138,7 +138,7 @@
         
         <!-- 答案 -->
         <div v-if="!editMode" class="question-answer">
-          <strong>答案：</strong>{{ q.answer }}
+          <strong>答案：</strong><QuestionMath :text="q.answer" />
           <img v-if="getAnswerImage(q.resources)" :src="getAnswerImage(q.resources)!" class="answer-image" />
         </div>
         <div v-else class="form-group">
@@ -148,7 +148,7 @@
         
         <!-- 解析 -->
         <div v-if="!editMode && q.explanation" class="question-explanation">
-          <strong>解析：</strong>{{ q.explanation }}
+          <strong>解析：</strong><QuestionMath :text="q.explanation" />
           <img v-if="getExplanationImage(q.resources)" :src="getExplanationImage(q.resources)!" class="explanation-image" />
         </div>
         <div v-else-if="editMode" class="form-group">
@@ -256,6 +256,7 @@
 </template>
 
 <script setup lang="ts">
+import QuestionMath from '../components/QuestionMath.vue'
 import { ref, computed, onUnmounted } from 'vue'
 import { apiAddRubricFile, apiAddRubricFileLocal, apiAppendRubricQuestions, apiGetMyRubrics, apiGetPublicRubrics, apiUploadResourceImage, apiGetRubricParseTask } from '@/api'
 import { useUserStore } from '@/stores/user'

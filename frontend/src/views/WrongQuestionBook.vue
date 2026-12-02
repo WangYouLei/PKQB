@@ -94,7 +94,7 @@
                     <span v-if="!batchMode" class="wq-expand-icon" :class="{ expanded: expandedQuestions.has(q.id) }">›</span>
                   </div>
                 </div>
-                <div class="wq-text">{{ q.questionText }}</div>
+                <div class="wq-text"><QuestionMath :text="q.questionText" /></div>
                 <template v-if="q.resources?.length">
                   <img v-for="img in getQuestionImages(q.resources)" :key="img.url" :src="img.url" class="wq-image" />
                 </template>
@@ -105,23 +105,23 @@
                 <div class="wq-answers">
                   <div class="wq-user-answer">
                     <span class="answer-label">你的答案：</span>
-                    <span class="answer-value wrong">{{ q.userAnswer || '未作答' }}</span>
+                    <QuestionMath class="answer-value wrong" :text="q.userAnswer || '未作答'" />
                   </div>
                   <div class="wq-correct-answer">
                     <span class="answer-label">正确答案：</span>
-                    <span class="answer-value correct">{{ q.answer }}</span>
+                    <QuestionMath class="answer-value correct" :text="q.answer" />
                   </div>
                 </div>
                 <!-- 展开详情 -->
                 <div v-if="!batchMode && expandedQuestions.has(q.id)" class="wq-detail">
                   <div v-if="q.explanation" class="wq-explanation">
                     <div class="detail-label">解析</div>
-                    <div class="detail-content">{{ q.explanation }}</div>
+                    <div class="detail-content"><QuestionMath :text="q.explanation" /></div>
                   </div>
                   <div v-if="q.calculationStepsJson" class="wq-steps">
                     <div class="detail-label">计算步骤</div>
                     <div v-for="(step, si) in parseJson(q.calculationStepsJson)" :key="si" class="step-item">
-                      {{ si + 1 }}. {{ step }}
+                      {{ si + 1 }}. <QuestionMath :text="step" />
                     </div>
                   </div>
                   <div class="wq-meta">
@@ -169,7 +169,7 @@
               {{ getMasteryLabel(currentReviewQuestion?.masteryLevel || 0) }}
             </span>
           </div>
-          <div class="review-question-text">{{ currentReviewQuestion?.questionText }}</div>
+          <div class="review-question-text"><QuestionMath :text="currentReviewQuestion?.questionText" /></div>
           <template v-if="currentReviewQuestion?.resources?.length">
             <img v-for="img in getQuestionImages(currentReviewQuestion?.resources)" :key="img.url" :src="img.url" class="review-image" />
           </template>
@@ -184,7 +184,7 @@
               @click="toggleReviewOption(String.fromCharCode(65 + oi))"
             >
               <span class="option-label">{{ String.fromCharCode(65 + oi) }}.</span>
-              <span class="option-text">{{ opt }}</span>
+              <QuestionMath class="option-text" :text="optionDisplayText(opt, oi)" />
               <img v-if="getOptionImage(currentReviewQuestion?.resources, String.fromCharCode(65 + oi))" :src="getOptionImage(currentReviewQuestion?.resources, String.fromCharCode(65 + oi))!" class="option-image" />
             </div>
           </div>
@@ -213,11 +213,11 @@
           <div v-if="reviewRevealed" class="review-reveal">
             <div class="reveal-section">
               <div class="your-answer" :class="{ correct: isReviewCorrect() }">
-                你的答案：{{ reviewUserAnswer || reviewTextAnswer || '未作答' }}
+                你的答案：<QuestionMath :text="reviewUserAnswer || reviewTextAnswer || '未作答'" />
               </div>
-              <div class="correct-answer">正确答案：{{ currentReviewQuestion?.answer }}</div>
+              <div class="correct-answer">正确答案：<QuestionMath :text="currentReviewQuestion?.answer" /></div>
               <div v-if="currentReviewQuestion?.explanation" class="question-explanation">
-                解析：{{ currentReviewQuestion.explanation }}
+                解析：<QuestionMath :text="currentReviewQuestion.explanation" />
               </div>
             </div>
             <div class="review-judge">
@@ -265,7 +265,7 @@
                 {{ getTypeLabel(currentOriginalQuestion.questionType) }}
               </span>
             </div>
-            <div class="oq-text">{{ currentOriginalQuestion.questionText }}</div>
+            <div class="oq-text"><QuestionMath :text="currentOriginalQuestion.questionText" /></div>
             <template v-if="currentOriginalQuestion.resources?.length">
               <img v-for="img in getQuestionImages(currentOriginalQuestion?.resources)" :key="img.url" :src="img.url" class="oq-image" />
             </template>
@@ -278,7 +278,7 @@
                 class="oq-option"
               >
                 <span class="oq-option-label">{{ String.fromCharCode(65 + oi) }}.</span>
-                <span class="oq-option-text">{{ opt }}</span>
+                <QuestionMath class="oq-option-text" :text="optionDisplayText(opt, oi)" />
                 <img v-if="getOptionImage(currentOriginalQuestion.resources, String.fromCharCode(65 + oi))" :src="getOptionImage(currentOriginalQuestion.resources, String.fromCharCode(65 + oi))!" class="oq-option-image" />
               </div>
             </div>
@@ -286,20 +286,20 @@
             <!-- 答案 -->
             <div class="oq-answer-section">
               <div class="oq-section-label">正确答案</div>
-              <div class="oq-answer-value">{{ currentOriginalQuestion.answer }}</div>
+              <div class="oq-answer-value"><QuestionMath :text="currentOriginalQuestion.answer" /></div>
             </div>
             
             <!-- 解析 -->
             <div v-if="currentOriginalQuestion.explanation" class="oq-explanation-section">
               <div class="oq-section-label">解析</div>
-              <div class="oq-explanation-content">{{ currentOriginalQuestion.explanation }}</div>
+              <div class="oq-explanation-content"><QuestionMath :text="currentOriginalQuestion.explanation" /></div>
             </div>
             
             <!-- 计算步骤 -->
             <div v-if="currentOriginalQuestion.calculationStepsJson" class="oq-steps-section">
               <div class="oq-section-label">计算步骤</div>
               <div v-for="(step, si) in parseJson(currentOriginalQuestion.calculationStepsJson)" :key="si" class="oq-step-item">
-                {{ si + 1 }}. {{ step }}
+                {{ si + 1 }}. <QuestionMath :text="step" />
               </div>
             </div>
           </div>
@@ -310,6 +310,8 @@
 </template>
 
 <script setup lang="ts">
+import QuestionMath from '../components/QuestionMath.vue'
+import { optionDisplayText } from '../utils/questionMath'
 import { ref, computed, onMounted } from 'vue'
 import {
   apiGetWrongQuestions,
