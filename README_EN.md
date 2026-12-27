@@ -51,7 +51,28 @@ The system uses **Spring Boot 3.2 + Vue 3**, integrates the **Spring AI Alibaba 
 | **Audit Logging** | AOP aspect records critical operations, API rate limiting |
 | **Admin console** | Separate sign-in and logout, account and class management, approval, teacher grants and aggregate learning reports |
 
-![System use case diagram](docs/系统用例图.png)
+### Roles and use cases
+
+Students can study without joining a class. Teachers open the teaching page from **Today** and can only see results for assignments they published. Administrators grant teaching access per class and view aggregate learning reports.
+
+```mermaid
+flowchart LR
+    accTitle: PKQB use cases
+    accDescr: Students study on their own or join a class. Teachers manage their own assignments. Administrators approve membership, grant teaching access and read reports.
+    student["Student"] ---|Today| study(["Resume on another device,<br/>submit work or retest"])
+    student ---|Mistakes| review(["Log mistakes and<br/>review on schedule"])
+    student ---|Library| papers(["Proofread papers and<br/>build a question bank"])
+    student ---|AI chat| help(["Ask questions or search<br/>personal and class files"])
+    teacher["Class teacher"] ---|Assignments| publish(["Publish or withdraw<br/>class assignments"])
+    teacher ---|Progress| progress(["Check progress by<br/>student and question"])
+    admin["Administrator"] ---|Accounts and classes| members(["Manage accounts<br/>and classes"])
+    admin ---|Membership| grant(["Approve join requests<br/>and grant teaching access"])
+    admin ---|Learning reports| report(["See aggregate practice,<br/>retest and tutoring results"])
+    classDef actor fill:#164E63,color:#fff,stroke:#164E63
+    classDef task fill:#F0FDFA,color:#134E4A,stroke:#47978C
+    class student,teacher,admin actor
+    class study,review,papers,help,publish,progress,members,grant,report task
+```
 
 ---
 
@@ -64,7 +85,7 @@ The system is layered:
 - **Client layer**: browser / mobile
 - **Frontend layer**: student app built with Vue 3 + TypeScript + Vite + Pinia + Axios; a separate admin project `admin-frontend` on port 3001
 - **Gateway layer**: Nginx reverse proxy + static hosting
-- **Backend**　Spring Boot 3.2 with modules for accounts, papers, practice, documents, chat and retrieval. Workers in the same application claim document jobs.
+- **Backend**　One Spring Boot 3.2 application serves students, teachers and administrators. Its worker threads claim document jobs from MySQL.
 - **AI capability layer**: Spring AI Alibaba / DashScope / OpenAI-compatible APIs / ReactAgent / RAG
 - **Storage**　MySQL 8 holds application records and durable jobs. Redis holds messages, quotas, caches and vector indexes. Alibaba Cloud OSS stores files.
 
@@ -72,7 +93,30 @@ See the [module and regression guide](docs/架构与回归.md) and [upgrade inst
 
 ### Functional Module Structure
 
-![Functional module structure](docs/系统功能模块结构图.png)
+Both Vue apps use the same Spring Boot backend. The labels under each module name identify the main Java packages in `pkqb`.
+
+```mermaid
+flowchart LR
+    accTitle: PKQB functional modules
+    accDescr: The student and admin apps share a single Spring Boot backend. Its modules cover practice, papers, documents, tutoring, classes, reports and accounts.
+    web["Student app<br/>frontend"] --> app["Spring Boot<br/>backend"]
+    console["Admin app<br/>admin-frontend"] --> app
+    app --- practice["Practice and review<br/>practice"] --- p["Progress sync, grading,<br/>reviews and retests"]
+    app --- paper["Papers and question bank<br/>paper · practice"] --- q["Sharing, revisions and<br/>personal collections"]
+    app --- docs["Documents<br/>documents"] --- d["Upload jobs, drafts,<br/>source review and export"]
+    app --- tutor["Tutoring<br/>chat · ai · knowledge"] --- t["Chat, retrieval, citations<br/>and answer checks"]
+    app --- classroom["Classes<br/>classroom"] --- c["Membership, teaching<br/>access and assignments"]
+    app --- reports["Learning reports<br/>insights · practice"] --- r["Practice, retest, editing<br/>and tutoring metrics"]
+    app --- account["Accounts and alerts<br/>auth · config · service"] --- a["Sessions, model settings<br/>and notifications"]
+    classDef client fill:#E0F2FE,color:#0C4A6E,stroke:#5B98BD
+    classDef core fill:#164E63,color:#fff,stroke:#164E63
+    classDef module fill:#CCFBF1,color:#134E4A,stroke:#47978C
+    classDef detail fill:#F8FAFC,color:#1E293B,stroke:#94A3B8
+    class web,console client
+    class app core
+    class practice,paper,docs,tutor,classroom,reports,account module
+    class p,q,d,t,c,r,a detail
+```
 
 ---
 
@@ -87,8 +131,8 @@ See the [module and regression guide](docs/架构与回归.md) and [upgrade inst
 | **AI tooling** | Spring AI | 1.1.2 | Chat, structured output, vector retrieval and text splitting |
 | **ORM** | MyBatis-Plus | 3.5.5 | Persistence, pagination, code generation |
 | **Database** | MySQL | 8.0+ | Business data |
-| **Cache / vector store** | Redis | 8.0+ | Cache, Redis Vector Store, ReactAgent conversation memory |
-| **Redis client** | Jedis / Redisson | 5.2.0 / 3.27.2 | Connection pool, distributed locks (RedisSaver) |
+| **Cache / vector store** | Redis | 8.0+ | Committed chat history, quotas, caches and vector indexes |
+| **Vector store client** | Jedis | 5.2.0 | Pooled connections to the Redis vector index |
 | **Object storage** | Alibaba Cloud OSS | SDK 3.18.1 | Files, paper HTML, avatars |
 | **Document processing** | Apache Tika / PDFBox / POI | 3.2.3 / 3.0.7 / 5.4.0 | Bounded text extraction, PDF pages and Office documents |
 | **Auth** | JJWT | 0.12.5 | JWT generation and validation |
@@ -99,15 +143,18 @@ See the [module and regression guide](docs/架构与回归.md) and [upgrade inst
 
 ### Frontend
 
+Versions come from the [student app lockfile](frontend/package-lock.json) and [admin app lockfile](admin-frontend/package-lock.json). Where versions differ, the student app comes first.
+
 | Category | Technology | Version | Purpose |
 |----------|------------|---------|---------|
-| **Framework** | Vue | 3.4.21 | Reactive UI framework |
-| **Build tool** | Vite | 5.2.6 | Dev server, bundling |
-| **Language** | TypeScript | 5.4.3 | Type safety |
-| **State management** | Pinia | 2.1.7 | Global state |
-| **Routing** | Vue Router | 4.3.0 | SPA routing |
-| **HTTP** | Axios | 1.6.8 | API requests |
-| **Markdown** | marked | 18.0.2 | AI reply rendering |
+| **Framework** | Vue | 3.5.31 / 3.5.42 | Reactive UI framework |
+| **Build tool** | Vite | 5.4.21 | Dev server, bundling |
+| **Language** | TypeScript | 5.9.3 | Type checking |
+| **State management** | Pinia | 2.3.1 | Global state |
+| **Routing** | Vue Router | 4.6.4 | SPA routing |
+| **HTTP** | Axios | 1.14.0 / 1.20.0 | API requests |
+| **Markdown** | marked | 18.0.2 | AI replies in the student app |
+| **Math** | KaTeX | 0.17.0 | Formulas in questions and answer options in the student app |
 | **PWA** | Service Worker | - | Offline cache, installable |
 
 ---
@@ -128,7 +175,7 @@ Three focused agents are managed as Spring beans and routed by scenario:
 
 **Key design points**:
 - **SummarizationHook**: compresses long conversations once the context exceeds 4000 tokens, keeping the latest 20 messages to avoid token overflow while preserving short-term memory.
-- **ModelCallLimitHook**: caps tool calls per turn at 3 to prevent infinite loops.
+- **ModelCallLimitHook** limits each agent run to three model calls.
 - **Chat history**　Redis stores committed turns in pages of 40 messages. The model receives up to 20 complete earlier turns within 32,000 UTF-16 code units. Regeneration stops at the original question. Temporary checkpoints are released when the request ends.
 
 See [ReactAgentConfig.java](backend/src/main/java/pkqb/config/ReactAgentConfig.java).
@@ -280,13 +327,12 @@ PKQB/
 │   │   ├── PkqbApplication.java      # Entry point
 │   │   ├── auth/                     # Sessions and device logout
 │   │   ├── paper/                    # Paper access, images and answer rules
-│   │   ├── practice/                 # Submissions and snapshots
 │   │   ├── documents/                # Publication, exports, uploads and parsing
 │   │   ├── chat/                     # Streaming and history windows
 │   │   ├── ai/                       # Model selection and solving
 │   │   ├── knowledge/                # Indexing, retrieval and evidence
-│   │   ├── controller/               # HTTP endpoints
-│   │   │   └── admin/                # Accounts, classes and reporting
+│   │   ├── controller/               # HTTP endpoints, including membership and reports
+│   │   │   └── admin/                # Admin sign-in, accounts and classes
 │   │   ├── classroom/                # Membership, teacher grants and assignments
 │   │   ├── practice/                 # Practice, bank, reviews and retests
 │   │   ├── insights/                 # Learning and solution metrics
@@ -349,9 +395,7 @@ PKQB/
 └── docs/                             # Architecture, regression and upgrade guides
     ├── 学习工作台.md
     ├── 架构与回归.md
-    ├── 修复与升级说明.md
-    ├── 系统功能模块结构图.png
-    └── 系统用例图.png
+    └── 修复与升级说明.md
 ```
 
 ---
@@ -363,7 +407,7 @@ PKQB/
 | Dependency | Version |
 |------------|---------|
 | Java | 17+ |
-| Node.js | 18+ |
+| Node.js | 20+ |
 | Maven | 3.8+ |
 | MySQL | 8.0+ |
 | Redis | 8.0+ |
@@ -406,17 +450,17 @@ The backend runs at http://localhost:5555 and the API docs are at http://localho
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-The student app runs at http://localhost:5173.
+The student app defaults to http://localhost:3000.
 
 ### 5. Start the Admin Frontend
 
 ```bash
 cd admin-frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -527,6 +571,7 @@ The tables list key REST endpoints. Swagger UI provides request details. The [wo
 | `/api/wrong-question/review` | POST | Submit review result (updates modified SM-2 parameters) |
 | `/api/wrong-question/stats` | GET | Wrong-question statistics |
 | `/api/wrong-question/{id}` | DELETE | Delete a wrong question |
+| `/api/wrong-question/batch` | DELETE | Remove multiple mistakes using an array of mistake IDs in the request body |
 
 ### Notifications
 

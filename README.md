@@ -51,7 +51,28 @@
 | **审计日志** | AOP 切面记录关键操作，接口限流保护 |
 | **管理端** | 独立登录与退出、账号和班级管理、入班审批、教师授权、学习成效汇总 |
 
-![系统用例图](docs/系统用例图.png)
+### 角色与用例
+
+学生可以不入班，直接开始个人练习。教师从「今日学习」进入「班级教学」，只能查看自己发布的作业统计。管理员按班级授予教师权限，在管理端查看学习成效汇总。
+
+```mermaid
+flowchart LR
+    accTitle: PKQB 系统用例图
+    accDescr: 学生可以独立学习或参加班级作业。教师管理自己发布的作业。管理员审批入班、授权教师并查看汇总。
+    student["学生"] ---|今日学习| study(["跨设备续做、交作业与复测"])
+    student ---|错题本| review(["记录错因、按计划复习"])
+    student ---|资料库| papers(["校对试卷、收藏题目并组卷"])
+    student ---|AI 答疑| help(["自由对话、检索可见资料"])
+    teacher["本班教师"] ---|布置作业| publish(["发布或撤回本班作业"])
+    teacher ---|查看进度| progress(["查看学生进度和逐题统计"])
+    admin["管理员"] ---|账号与班级| members(["维护账号和班级信息"])
+    admin ---|入班与教学授权| grant(["审批入班、按班授权教师"])
+    admin ---|学习成效| report(["查看练习、复测与解题汇总"])
+    classDef actor fill:#164E63,color:#fff,stroke:#164E63
+    classDef task fill:#F0FDFA,color:#134E4A,stroke:#47978C
+    class student,teacher,admin actor
+    class study,review,papers,help,publish,progress,members,grant,report task
+```
 
 ---
 
@@ -64,7 +85,7 @@
 - **客户端层**：浏览器 / 移动端
 - **前端展示层**：学生端 Vue 3 + TypeScript + Vite + Pinia + Axios；管理端独立项目 admin-frontend（同技术栈，端口 3001）
 - **网关代理层**：Nginx 反向代理 + 静态托管
-- **后端服务层**　Spring Boot 3.2，按账号、试卷、练习、文档、会话和知识库拆分业务代码。文档任务由同一应用的工作线程领取。
+- **后端服务层**　Spring Boot 3.2 在同一应用内处理学习、教学、资料、答疑与管理请求。工作线程从 MySQL 领取文档任务。
 - **AI 能力层**：Spring AI Alibaba / DashScope / OpenAI 兼容接口 / ReactAgent / RAG
 - **数据存储层**　MySQL 8 保存业务数据和任务状态，Redis 保存历史消息、配额、缓存与向量索引，阿里云 OSS 保存文件。
 
@@ -72,7 +93,30 @@
 
 ### 功能模块结构
 
-![系统功能模块结构图](docs/系统功能模块结构图.png)
+两个 Vue 前端共用一个 Spring Boot 后端。图中各模块名称下方列出了 `pkqb` 下对应的主要 Java 包。
+
+```mermaid
+flowchart LR
+    accTitle: PKQB 功能模块结构图
+    accDescr: 学生端和管理端共用一个 Spring Boot 应用。应用内按练习、试卷、文档、答疑、班级、统计与账号划分职责。
+    web["学生端<br/>frontend"] --> app["Spring Boot<br/>backend"]
+    console["管理端<br/>admin-frontend"] --> app
+    app --- practice["练习与复习<br/>practice"] --- p["进度同步与服务端判分<br/>错题本与延迟复测"]
+    app --- paper["试卷与题库<br/>paper · practice"] --- q["共享权限与题目版本<br/>个人收藏与组卷"]
+    app --- docs["资料处理<br/>documents"] --- d["上传任务与校对草稿<br/>原卷对照与 HTML 导出"]
+    app --- tutor["智能答疑<br/>chat · ai · knowledge"] --- t["流式对话与知识检索<br/>引文定位与答案复核"]
+    app --- classroom["班级教学<br/>classroom"] --- c["入班审批与教师授权<br/>作业名册与进度"]
+    app --- reports["学习成效<br/>insights · practice"] --- r["练习与复测报告<br/>校对与解题统计"]
+    app --- account["账号与通知<br/>auth · config · service"] --- a["登录校验与模型配置<br/>站内通知与实时推送"]
+    classDef client fill:#E0F2FE,color:#0C4A6E,stroke:#5B98BD
+    classDef core fill:#164E63,color:#fff,stroke:#164E63
+    classDef module fill:#CCFBF1,color:#134E4A,stroke:#47978C
+    classDef detail fill:#F8FAFC,color:#1E293B,stroke:#94A3B8
+    class web,console client
+    class app core
+    class practice,paper,docs,tutor,classroom,reports,account module
+    class p,q,d,t,c,r,a detail
+```
 
 ---
 
@@ -87,8 +131,8 @@
 | **AI 工具** | Spring AI | 1.1.2 | 对话、结构化输出、向量检索和文本切分 |
 | **ORM** | MyBatis-Plus | 3.5.5 | 数据持久化、分页、代码生成 |
 | **数据库** | MySQL | 8.0+ | 业务数据存储 |
-| **缓存/向量库** | Redis | 8.0+ | 缓存、Redis Vector Store、ReactAgent 会话记忆 |
-| **Redis 客户端** | Jedis / Redisson | 5.2.0 / 3.27.2 | 连接池、分布式锁（RedisSaver） |
+| **缓存与向量库** | Redis | 8.0+ | 已提交的对话历史、配额、缓存和向量索引 |
+| **向量库客户端** | Jedis | 5.2.0 | 通过连接池访问 Redis 向量索引 |
 | **对象存储** | 阿里云 OSS | SDK 3.18.1 | 文件、试卷 HTML、头像存储 |
 | **文档解析** | Apache Tika / PDFBox / POI | 3.2.3 / 3.0.7 / 5.4.0 | 有界正文提取、PDF 分页与 Office 文档处理 |
 | **认证** | JJWT | 0.12.5 | JWT Token 生成与校验 |
@@ -99,15 +143,18 @@
 
 ### 前端
 
+版本取自[学生端锁文件](frontend/package-lock.json)和[管理端锁文件](admin-frontend/package-lock.json)。两端版本不同时，学生端在前。
+
 | 分类 | 技术 | 版本 | 用途 |
 |------|------|------|------|
-| **框架** | Vue | 3.4.21 | 响应式 UI 框架 |
-| **构建工具** | Vite | 5.2.6 | 开发服务器、打包 |
-| **语言** | TypeScript | 5.4.3 | 类型安全 |
-| **状态管理** | Pinia | 2.1.7 | 全局状态 |
-| **路由** | Vue Router | 4.3.0 | SPA 路由 |
-| **HTTP** | Axios | 1.6.8 | API 请求 |
-| **Markdown** | marked | 18.0.2 | AI 回复 Markdown 渲染 |
+| **框架** | Vue | 3.5.31 / 3.5.42 | 响应式 UI 框架 |
+| **构建工具** | Vite | 5.4.21 | 开发服务器、打包 |
+| **语言** | TypeScript | 5.9.3 | 类型检查 |
+| **状态管理** | Pinia | 2.3.1 | 全局状态 |
+| **路由** | Vue Router | 4.6.4 | SPA 路由 |
+| **HTTP** | Axios | 1.14.0 / 1.20.0 | API 请求 |
+| **Markdown** | marked | 18.0.2 | 学生端 AI 回复渲染 |
+| **数学公式** | KaTeX | 0.17.0 | 学生端题目与选项中的公式渲染 |
 | **PWA** | Service Worker | - | 离线缓存、可安装 |
 
 ---
@@ -128,7 +175,7 @@
 
 **关键设计**：
 - **SummarizationHook**：长对话自动摘要压缩，当上下文超过 4000 tokens 触发，保留最近 20 条消息，避免 Token 溢出同时保留短期记忆。
-- **ModelCallLimitHook**：限制 Agent 单轮工具调用次数上限为 3，防止 Agent 陷入无限循环。
+- **ModelCallLimitHook** 将单次 Agent 运行中的模型调用上限设为 3 次。
 - **对话历史**　Redis 保存已提交的问答。每页 40 条，提交给模型的历史最多 20 轮完整问答、32,000 个 UTF-16 代码单元。重新生成只取原问题之前的历史，结束后释放临时检查点。
 
 详见 [ReactAgentConfig.java](backend/src/main/java/pkqb/config/ReactAgentConfig.java)。
@@ -281,13 +328,12 @@ PKQB/
 │   │   ├── PkqbApplication.java      # 启动类
 │   │   ├── auth/                     # 登录凭证、单设备退出
 │   │   ├── paper/                    # 试卷权限、题图和答案规则
-│   │   ├── practice/                 # 作答校验和快照
 │   │   ├── documents/                # 文件发布、导出、上传任务和解析
 │   │   ├── chat/                     # 流式会话、历史窗口和原子提交
 │   │   ├── ai/                       # 选模和解题
 │   │   ├── knowledge/                # 入库、检索、来源及重排
-│   │   ├── controller/               # HTTP 接口
-│   │   │   └── admin/               # 账号、班级与学习报告
+│   │   ├── controller/               # HTTP 接口，含入班审批与学习报告
+│   │   │   └── admin/                # 管理端登录、账号与班级管理
 │   │   ├── classroom/                # 入班、教师授权与作业
 │   │   ├── practice/                 # 练习、题库、复习与复测
 │   │   ├── insights/                 # 学习和解题统计
@@ -350,9 +396,7 @@ PKQB/
 └── docs/                             # 架构、回归与升级说明
     ├── 学习工作台.md
     ├── 架构与回归.md
-    ├── 修复与升级说明.md
-    ├── 系统功能模块结构图.png
-    └── 系统用例图.png
+    └── 修复与升级说明.md
 ```
 
 ---
@@ -364,7 +408,7 @@ PKQB/
 | 依赖 | 版本 |
 |------|------|
 | Java | 17+ |
-| Node.js | 18+ |
+| Node.js | 20+ |
 | Maven | 3.8+ |
 | MySQL | 8.0+ |
 | Redis | 8.0+ |
@@ -407,17 +451,17 @@ mvn spring-boot:run
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-学生端前端运行在 http://localhost:5173
+学生端默认运行在 http://localhost:3000 。
 
 ### 5. 启动管理端前端
 
 ```bash
 cd admin-frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -528,6 +572,7 @@ npm run dev
 | `/api/wrong-question/review` | POST | 提交复习结果（提交计划日期并更新间隔） |
 | `/api/wrong-question/stats` | GET | 获取错题统计 |
 | `/api/wrong-question/{id}` | DELETE | 删除错题 |
+| `/api/wrong-question/batch` | DELETE | 批量移除错题，请求体为错题 ID 数组 |
 
 ### 通知
 

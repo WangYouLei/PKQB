@@ -22,3 +22,7 @@ backend/classpath.txt
 /test1.ps1
 /elevate-test1.txt
 /uac-test.txt
+
+# 旧版静态图已由中英文 README 中的 Mermaid 图替代
+/docs/系统用例图.png
+/docs/系统功能模块结构图.png
