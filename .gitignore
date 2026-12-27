@@ -16,3 +16,9 @@ backend/classpath.txt
 # 环境与缓存
 *.log
 .DS_Store
+
+# 本地虚拟机传输脚本和权限测试文件
+/send-to-vm.ps1
+/test1.ps1
+/elevate-test1.txt
+/uac-test.txt
