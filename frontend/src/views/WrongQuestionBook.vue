@@ -24,6 +24,10 @@
       </div>
     </div>
 
+    <div v-if="paperId" class="learn-pair learn-notice paper-filter">
+      <span>只看本卷 · 上方统计覆盖全部试卷</span>
+      <router-link class="learn-link" to="/wrong-question">清除试卷筛选</router-link>
+    </div>
     <!-- 标签切换 -->
     <div class="tab-switch">
       <button
@@ -40,15 +44,22 @@
       >
         今日复习
       </button>
+      <button class="tab-btn" :class="{active:activeTab === 'pending'}" @click="activeTab = 'pending'">待核对</button>
     </div>
 
+    <PendingPractice v-if="activeTab === 'pending'" :paper-id="paperId" />
     <!-- 全部错题 -->
     <div v-if="activeTab === 'all'">
+      <div class="learn-row card-filters">
+        <button v-for="[code, label] in filters" :key="code" class="learn-btn" :aria-pressed="filter === code"
+          :class="{primary:filter === code}" @click="filter = code">{{ label }}</button>
+        <span v-if="!loading" class="learn-small">共 {{ total }} 题</span>
+      </div>
       <div v-if="loading" class="loading-center"><div class="spinner"></div></div>
       <div v-else-if="wrongQuestions.length === 0" class="empty-state">
         <div class="empty-state-icon">&#128218;</div>
         <div class="empty-state-text">暂无错题</div>
-        <div class="empty-state-hint">做题时答错的题目会自动添加到错题本</div>
+        <div class="empty-state-hint">{{ filter === 'ALL' ? '做题时答错的题目会自动添加到错题本' : '当前筛选条件下没有题目' }}</div>
       </div>
       <div v-else>
         <!-- 批量操作栏 -->
@@ -63,7 +74,10 @@
         </div>
         <div class="rubric-groups">
           <div v-for="group in groupedQuestions" :key="group.rubricId" class="rubric-group">
-            <div class="group-header" @click="batchMode ? selectAllInGroup(group) : toggleGroup(group.rubricId)">
+            <div class="group-header" role="button" tabindex="0" :aria-expanded="batchMode || expandedGroups.has(group.rubricId)"
+            @keydown.enter.self.prevent="batchMode ? selectAllInGroup(group) : toggleGroup(group.rubricId)"
+            @keydown.space.self.prevent="batchMode ? selectAllInGroup(group) : toggleGroup(group.rubricId)"
+            @click="batchMode ? selectAllInGroup(group) : toggleGroup(group.rubricId)">
               <template v-if="batchMode">
                 <input type="checkbox" class="batch-checkbox" :checked="group.questions.every(q => selectedIds.has(q.id))" @click.stop="selectAllInGroup(group)" />
               </template>
@@ -79,7 +93,11 @@
                 :class="{ selected: selectedIds.has(q.id) }"
                 @click="batchMode ? toggleSelect(q.id) : undefined"
               >
-                <div class="wq-header" @click.stop="!batchMode && toggleExpand(q.id)">
+                <div class="wq-header" role="button" tabindex="0" :aria-expanded="expandedQuestions.has(q.id)"
+                  :aria-label="batchMode ? '选择题目' : (expandedQuestions.has(q.id) ? '收起题目复盘' : '展开题目复盘')"
+                  @keydown.enter.self.prevent="batchMode ? toggleSelect(q.id) : toggleExpand(q.id)"
+                  @keydown.space.self.prevent="batchMode ? toggleSelect(q.id) : toggleExpand(q.id)"
+                  @click.stop="batchMode ? toggleSelect(q.id) : toggleExpand(q.id)">
                   <div class="wq-header-left">
                     <template v-if="batchMode">
                       <input type="checkbox" class="batch-checkbox" :checked="selectedIds.has(q.id)" @click.stop="toggleSelect(q.id)" />
@@ -95,6 +113,7 @@
                   </div>
                 </div>
                 <div class="wq-text"><QuestionMath :text="q.questionText" /></div>
+                <div v-if="q.sourceVersion === null" class="wq-time">历史记录未保存配图版本</div>
                 <template v-if="q.resources?.length">
                   <img v-for="img in getQuestionImages(q.resources)" :key="img.url" :src="img.url" class="wq-image" />
                 </template>
@@ -104,16 +123,18 @@
                 </template>
                 <div class="wq-answers">
                   <div class="wq-user-answer">
-                    <span class="answer-label">你的答案：</span>
+                    <span class="answer-label">最近错答：</span>
                     <QuestionMath class="answer-value wrong" :text="q.userAnswer || '未作答'" />
                   </div>
                   <div class="wq-correct-answer">
-                    <span class="answer-label">正确答案：</span>
-                    <QuestionMath class="answer-value correct" :text="q.answer" />
+                    <span class="answer-label">参考答案：</span>
+                    <QuestionMath class="answer-value correct" :text="q.answer || '原题未提供'" />
                   </div>
                 </div>
                 <!-- 展开详情 -->
                 <div v-if="!batchMode && expandedQuestions.has(q.id)" class="wq-detail">
+                  <SolutionImages :resources="q.resources" />
+                <ReviewNotes :key="q.id" :id="q.id" :paper-id="q.rubricId" @changed="refreshNotebook" />
                   <div v-if="q.explanation" class="wq-explanation">
                     <div class="detail-label">解析</div>
                     <div class="detail-content"><QuestionMath :text="q.explanation" /></div>
@@ -131,13 +152,20 @@
                   </div>
                 </div>
                 <div v-if="!batchMode" class="wq-actions">
-                  <button class="btn btn-sm btn-secondary" @click.stop="viewOriginalQuestion(q)">查看原题</button>
-                  <button class="btn btn-sm btn-danger" @click.stop="handleDelete(q.id)">删除</button>
+                  <button class="learn-link" :aria-expanded="expandedQuestions.has(q.id)" @click.stop="toggleExpand(q.id)">
+                    {{ expandedQuestions.has(q.id) ? '收起复盘' : '复盘与记录' }}
+                  </button>
+                  <button class="learn-link" @click.stop="viewOriginalQuestion(q)">查看原题</button>
+                  <button class="learn-link danger" @click.stop="handleDelete(q.id)">删除</button>
                 </div>
               </div>
             </div>
           </div>
         </div>
+        <button v-if="wrongQuestions.length < total" class="btn btn-secondary load-more"
+          :disabled="loadingMore || deleteLoading" @click="loadWrongQuestions(true)">
+          {{ loadingMore ? '加载中…' : '加载更多' }}（{{ wrongQuestions.length }} / {{ total }}）
+        </button>
       </div>
     </div>
 
@@ -170,6 +198,7 @@
             </span>
           </div>
           <div class="review-question-text"><QuestionMath :text="currentReviewQuestion?.questionText" /></div>
+          <div v-if="currentReviewQuestion?.sourceVersion === null" class="wq-time">历史记录未保存配图版本</div>
           <template v-if="currentReviewQuestion?.resources?.length">
             <img v-for="img in getQuestionImages(currentReviewQuestion?.resources)" :key="img.url" :src="img.url" class="review-image" />
           </template>
@@ -194,7 +223,7 @@
             <textarea
               v-model="reviewTextAnswer"
               class="text-answer-input"
-              placeholder="请输入你的答案..."
+              maxlength="2000" :disabled="checking" placeholder="请输入答案，多空用分号分隔"
             ></textarea>
           </div>
 
@@ -202,7 +231,7 @@
           <div v-if="!reviewRevealed" class="review-submit">
             <button
               class="btn btn-primary"
-              :disabled="!reviewUserAnswer && !reviewTextAnswer"
+              :disabled="checking || (!reviewUserAnswer && !reviewTextAnswer.trim())"
               @click="revealAnswer"
             >
               确认答案
@@ -212,17 +241,20 @@
           <!-- 揭晓答案后 -->
           <div v-if="reviewRevealed" class="review-reveal">
             <div class="reveal-section">
-              <div class="your-answer" :class="{ correct: isReviewCorrect() }">
+              <div class="your-answer" :class="{ correct: isReviewCorrect() }" :style="!canCheckReview() ? { color: 'inherit' } : undefined">
                 你的答案：<QuestionMath :text="reviewUserAnswer || reviewTextAnswer || '未作答'" />
               </div>
-              <div class="correct-answer">正确答案：<QuestionMath :text="currentReviewQuestion?.answer" /></div>
+              <div class="correct-answer">参考答案：<QuestionMath :text="formatAnswer(currentReviewQuestion) || '暂无标准答案，请自行评估'" /></div>
+                <SolutionImages :resources="currentReviewQuestion?.resources" />
               <div v-if="currentReviewQuestion?.explanation" class="question-explanation">
                 解析：<QuestionMath :text="currentReviewQuestion.explanation" />
               </div>
             </div>
-            <div class="review-judge">
-              <button class="btn btn-success" @click="submitReview(true)">答对了</button>
-              <button class="btn btn-danger" @click="submitReview(false)">答错了</button>
+            <p class="wq-time" role="status">{{ grade?.reason }} {{ grade?.details?.join(' · ') }}</p>
+              <p v-if="!canCheckReview()">请按参考答案自评，结果会用于安排复习。</p>
+          <div class="review-judge">
+              <button v-if="!canCheckReview() || isReviewCorrect()" class="btn btn-success" :disabled="reviewSubmitting" @click="submitReview(true)">答对了</button>
+              <button v-if="!canCheckReview() || !isReviewCorrect()" class="btn btn-danger" :disabled="reviewSubmitting" @click="submitReview(false)">答错了</button>
             </div>
           </div>
         </div>
@@ -285,8 +317,9 @@
             
             <!-- 答案 -->
             <div class="oq-answer-section">
-              <div class="oq-section-label">正确答案</div>
-              <div class="oq-answer-value"><QuestionMath :text="currentOriginalQuestion.answer" /></div>
+              <div class="oq-section-label">参考答案</div>
+              <div class="oq-answer-value"><QuestionMath :text="currentOriginalQuestion.answer || '原题未提供'" /></div>
+            <SolutionImages :resources="currentOriginalQuestion.resources" />
             </div>
             
             <!-- 解析 -->
@@ -312,23 +345,48 @@
 <script setup lang="ts">
 import QuestionMath from '../components/QuestionMath.vue'
 import { optionDisplayText } from '../utils/questionMath'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
+import { formatAnswer, getTypeLabel, isTextQuestion, optionSlots } from '@/utils/questionTypes'
+import { useToast } from '@/composables/useToast'
 import {
   apiGetWrongQuestions,
   apiGetTodayReviewQuestions,
   apiGetWrongQuestionStats,
   apiDeleteWrongQuestion,
   apiBatchDeleteWrongQuestions,
-  apiSubmitReviewResult
+  apiCheckReview, apiSubmitReviewResult, type Grade, type ReviewFilter
 } from '@/api'
 import type { WrongQuestion, WrongQuestionStats } from '@/types'
+import ReviewNotes from '@/components/ReviewNotes.vue'
+import PendingPractice from '@/components/PendingPractice.vue'
+import SolutionImages from '@/components/SolutionImages.vue'
 import { getQuestionImages, getOptionImage } from '@/composables/useQuestionResources'
+
+const toast = useToast()
+const total = ref(0)
+const page = ref(0)
+const loadingMore = ref(false)
+const pageSize = 20
+let listSequence = 0
+const reviewSubmitting = ref(false)
 
 // 统计数据
 const stats = ref<WrongQuestionStats>({ totalCount: 0, todayReviewCount: 0, masteredCount: 0, learningCount: 0 })
 
 // 标签切换
-const activeTab = ref<'all' | 'review'>('all')
+const props = defineProps<{ reviewDue?: boolean; pending?: boolean; paperId?: number }>()
+const filters = [['ALL','全部'],['REPEATED','反复答错'],['PAUSED','已暂停或存疑']] as const
+const filter = ref<ReviewFilter>('ALL')
+function selectedTab() { return props.reviewDue ? 'review' as const : props.pending ? 'pending' as const : 'all' as const }
+const activeTab = ref(selectedTab())
+watch(selectedTab, tab => { activeTab.value = tab })
+let refreshListOnReturn = false
+watch(activeTab, tab => {
+  if (tab === 'all' && refreshListOnReturn) {
+    refreshListOnReturn = false
+    void loadWrongQuestions(false, Math.max(1, page.value))
+  }
+})
 
 // 全部错题
 const wrongQuestions = ref<WrongQuestion[]>([])
@@ -358,6 +416,18 @@ const selectedIds = ref<Set<number>>(new Set())
 const showOriginalQuestion = ref(false)
 const currentOriginalQuestion = ref<WrongQuestion | null>(null)
 
+watch([filter, () => props.paperId], () => {
+  selectedIds.value.clear()
+  expandedQuestions.value.clear()
+  expandedGroups.value.clear()
+  batchMode.value = showDeleteConfirm.value = showOriginalQuestion.value = false
+  pendingDeleteId.value = null
+  wrongQuestions.value = []
+  page.value = total.value = 0
+  void loadWrongQuestions()
+})
+watch(() => props.paperId, () => { void refreshNotebook() })
+
 onMounted(async () => {
   await Promise.all([loadStats(), loadWrongQuestions(), loadReviewQuestions()])
 })
@@ -371,19 +441,46 @@ async function loadStats() {
   } catch (e) { console.error('获取错题统计失败', e) }
 }
 
-async function loadWrongQuestions() {
-  loading.value = true
+async function loadWrongQuestions(append = false, pages = 1) {
+  if (append && (loading.value || loadingMore.value || wrongQuestions.value.length >= total.value)) return
+  const seq = ++listSequence
+  loadingMore.value = append
+  loading.value = !append
   try {
-    const res = await apiGetWrongQuestions()
-    if (res.code === 200) {
-      wrongQuestions.value = res.data?.list || []
-      // 默认展开第一个分组
-      if (wrongQuestions.value.length > 0) {
-        expandedGroups.value.add(wrongQuestions.value[0].rubricId)
-      }
+    let current = append ? page.value : 0
+    const items = new Map((append ? wrongQuestions.value : []).map(q => [q.id, q]))
+    for (let i = 0; i < pages; i++) {
+      const res = await apiGetWrongQuestions(current + 1, pageSize, filter.value, props.paperId)
+      if (seq !== listSequence) return
+      if (res.code !== 200 || !res.data) throw new Error(res.message || '加载失败')
+      current++
+      total.value = Number(res.data.total)
+      for (const item of res.data.list) items.set(item.id, item)
+      if (!res.data.list.length || current * pageSize >= total.value) break
     }
-  } catch (e) { console.error('获取错题列表失败', e) }
-  finally { loading.value = false }
+    page.value = current
+    wrongQuestions.value = [...items.values()]
+    if (!append && wrongQuestions.value.length) expandedGroups.value.add(wrongQuestions.value[0].rubricId)
+  } catch (e) {
+    if (seq === listSequence) toast.error((e as Error).message || '获取错题列表失败')
+  } finally {
+    if (seq === listSequence) loading.value = loadingMore.value = false
+  }
+}
+
+// 删除会让后面的页整体前移，重新读取已展开的页，避免跳过补位的记录。
+async function refreshAfterDelete(ids: number[]) {
+  const removed = new Set(ids)
+  const current = currentReviewQuestion.value?.id
+  reviewQuestions.value = reviewQuestions.value.filter(q => !removed.has(q.id))
+  for (const id of ids) {
+    reviewCompletedSet.value.delete(id)
+    expandedQuestions.value.delete(id)
+    selectedIds.value.delete(id)
+  }
+  currentReviewIndex.value = reviewCompletedSet.value.size
+  if (current !== currentReviewQuestion.value?.id) resetReviewForm()
+  await Promise.all([loadStats(), loadWrongQuestions(false, Math.max(1, page.value))])
 }
 
 async function loadReviewQuestions() {
@@ -391,7 +488,7 @@ async function loadReviewQuestions() {
   try {
     const res = await apiGetTodayReviewQuestions()
     if (res.code === 200) {
-      reviewQuestions.value = res.data || []
+      reviewQuestions.value = (res.data || []).filter(q => !props.paperId || props.paperId === q.rubricId)
     }
   } catch (e) { console.error('获取今日复习错题失败', e) }
   finally { reviewLoading.value = false }
@@ -432,52 +529,72 @@ const currentReviewQuestion = computed(() => reviewQuestions.value[currentReview
 const reviewCompleted = computed(() => reviewCompletedSet.value.size)
 
 // 揭晓答案
-function revealAnswer() {
-  reviewRevealed.value = true
-}
-
-// 判断复习答案是否正确
-function isReviewCorrect(): boolean {
+const checking = ref(false)
+const grade = ref<Grade>()
+async function revealAnswer() {
   const q = currentReviewQuestion.value
-  if (!q) return false
-  const userAns = reviewUserAnswer.value || reviewTextAnswer.value
-  if (!userAns) return false
-  if (hasOptions(q)) {
-    if (isMultipleChoice(q)) {
-      // 多选题：集合比较
-      const userSet = new Set(userAns.split(',').map(s => s.trim().toUpperCase()))
-      const correctAnswer = q.answer || ''
-      const correctSet = new Set(correctAnswer.split(',').map(s => s.trim().toUpperCase()))
-      if (userSet.size !== correctSet.size) return false
-      for (const item of userSet) {
-        if (!correctSet.has(item)) return false
-      }
-      return true
-    }
-    const options = getOptions(q)
-    const selectedIndex = userAns.charCodeAt(0) - 65
-    const selectedContent = options[selectedIndex]
-    return userAns === q.answer || selectedContent === q.answer
-  }
-  return userAns.trim() === q.answer?.trim()
+  const answer = reviewUserAnswer.value || reviewTextAnswer.value
+  if (!q || !answer.trim() || checking.value || reviewRevealed.value) return
+  checking.value = true
+  try {
+    const value = await apiCheckReview(q.id, answer, q.nextReviewDate)
+    if (value.code !== 200) throw new Error(value.message)
+    if (q.id !== currentReviewQuestion.value?.id || answer !== (reviewUserAnswer.value || reviewTextAnswer.value)) return
+    grade.value = value.data
+    reviewRevealed.value = true
+  } catch (e) {
+    toast.error((e as Error)?.message || '暂时无法核对，请重试')
+  } finally { checking.value = false }
+}
+function canCheckReview() {
+  return !!grade.value && grade.value.verdict !== 'PENDING'
+}
+function isReviewCorrect() {
+  return grade.value?.verdict === 'CORRECT'
+}
+async function refreshNotebook() {
+  await Promise.all([loadStats(), loadReviewQuestions(),
+    filter.value === 'PAUSED' ? loadWrongQuestions(false, Math.max(1, page.value)) : undefined])
+  currentReviewIndex.value = 0
+  reviewCompletedSet.value.clear()
+  resetReviewForm()
 }
 
-// 提交复习结果
+function resetReviewForm() {
+  grade.value = undefined
+  reviewUserAnswer.value = ''
+  reviewTextAnswer.value = ''
+  reviewRevealed.value = false
+}
+
+// 同一个到期日只允许评定一次。接口失败保留当前题目和答案。
 async function submitReview(correct: boolean) {
   const q = currentReviewQuestion.value
-  if (!q) return
+  if (!q || reviewSubmitting.value || !reviewRevealed.value || reviewCompletedSet.value.has(q.id)) return
+  reviewSubmitting.value = true
   try {
-    await apiSubmitReviewResult({ wrongQuestionId: q.id, correct })
-    reviewCompletedSet.value.add(currentReviewIndex.value)
-    // 进入下一题
+    const res = await apiSubmitReviewResult({ wrongQuestionId: q.id, correct, nextReviewDate: q.nextReviewDate, answer: reviewUserAnswer.value || reviewTextAnswer.value })
+    if (currentReviewQuestion.value?.id !== q.id) return
+    if (res.code !== 200) {
+      if (res.code === 409) {
+        await loadReviewQuestions()
+        currentReviewIndex.value = 0
+        reviewCompletedSet.value.clear()
+        resetReviewForm()
+      }
+      throw new Error(res.message || '提交复习结果失败')
+    }
+    reviewCompletedSet.value.add(q.id)
     currentReviewIndex.value++
-    reviewUserAnswer.value = ''
-    reviewTextAnswer.value = ''
-    reviewRevealed.value = false
-    // 刷新统计
-    loadStats()
+    resetReviewForm()
+    void loadStats()
+    // 连续复习只在返回列表时刷新一次，避免答一题就重读所有已加载分页。
+    if (activeTab.value === 'all') void loadWrongQuestions(false, Math.max(1, page.value))
+    else refreshListOnReturn = true
   } catch (e) {
-    console.error('提交复习结果失败', e)
+    toast.error((e as Error).message || '提交复习结果失败，请重试')
+  } finally {
+    reviewSubmitting.value = false
   }
 }
 
@@ -494,17 +611,16 @@ function handleDelete(id: number) {
 }
 
 async function confirmDelete() {
-  if (pendingDeleteId.value === null) return
+  if (pendingDeleteId.value === null || deleteLoading.value) return
   deleteLoading.value = true
   try {
     const res = await apiDeleteWrongQuestion(pendingDeleteId.value)
-    if (res.code === 200) {
-      wrongQuestions.value = wrongQuestions.value.filter(q => q.id !== pendingDeleteId.value)
-      showDeleteConfirm.value = false
-      pendingDeleteId.value = null
-      await loadStats()
-    }
-  } catch (e) { console.error('删除错题失败', e) }
+    if (res.code !== 200) throw new Error(res.message || '删除错题失败')
+    const removed = pendingDeleteId.value
+    showDeleteConfirm.value = false
+    pendingDeleteId.value = null
+    await refreshAfterDelete([removed])
+  } catch (e) { toast.error((e as Error).message || '删除错题失败') }
   finally { deleteLoading.value = false }
 }
 
@@ -534,52 +650,32 @@ function selectAllInGroup(group: { questions: WrongQuestion[] }) {
 }
 
 async function confirmBatchDelete() {
-  if (selectedIds.value.size === 0) return
+  if (selectedIds.value.size === 0 || deleteLoading.value) return
   deleteLoading.value = true
   try {
     const res = await apiBatchDeleteWrongQuestions(Array.from(selectedIds.value))
-    if (res.code === 200) {
-      wrongQuestions.value = wrongQuestions.value.filter(q => !selectedIds.value.has(q.id))
-      selectedIds.value.clear()
-      batchMode.value = false
-      showDeleteConfirm.value = false
-      await loadStats()
-    }
-  } catch (e) { console.error('批量删除错题失败', e) }
+    if (res.code !== 200) throw new Error(res.message || '批量删除错题失败')
+    const removed = Array.from(selectedIds.value)
+    selectedIds.value.clear()
+    batchMode.value = false
+    showDeleteConfirm.value = false
+    await refreshAfterDelete(removed)
+  } catch (e) { toast.error((e as Error).message || '批量删除错题失败') }
   finally { deleteLoading.value = false }
 }
 
 // ========== 辅助函数 ==========
 
-function getTypeLabel(type: string): string {
-  const map: Record<string, string> = {
-    single_choice: '单选题',
-    multiple_choice: '多选题',
-    true_false: '判断题',
-    short_answer: '简答题',
-    calculation: '计算题'
-  }
-  return map[type] || type
-}
-
 function getOptions(q: WrongQuestion | null): string[] {
-  if (!q?.optionsJson) return []
-  try {
-    return JSON.parse(q.optionsJson)
-  } catch { return [] }
+  if (!q || isTextQuestion(q)) return []
+  if (q.questionType === 'true_false') return ['正确', '错误']
+  const value = parseJson(q.optionsJson || '')
+  const options = optionSlots(Array.isArray(value) ? value.map(v => String(v ?? '')) : [], q.resources)
+  return options
 }
 
-function hasOptions(q: WrongQuestion | null): boolean {
-  if (!q?.optionsJson) return false
-  try {
-    const opts = JSON.parse(q.optionsJson)
-    return Array.isArray(opts) && opts.length > 0
-  } catch { return false }
-}
-
-function isTextQuestion(q: WrongQuestion | null): boolean {
-  if (!q) return false
-  return q.questionType === 'short_answer' || q.questionType === 'calculation'
+function hasOptions(q: WrongQuestion | null) {
+  return getOptions(q).length > 0
 }
 
 // 判断是否为多选题
@@ -589,6 +685,7 @@ function isMultipleChoice(q: WrongQuestion | null): boolean {
 
 // 多选题选项 toggle
 function toggleReviewOption(optionLetter: string) {
+  if (checking.value || reviewRevealed.value) return
   if (isMultipleChoice(currentReviewQuestion.value)) {
     const selected = reviewUserAnswer.value ? reviewUserAnswer.value.split(',').map(s => s.trim()) : []
     const idx = selected.indexOf(optionLetter)
@@ -636,36 +733,32 @@ function getMasteryLabel(level: number): string {
 }
 
 function getMasteryColor(level: number): string {
-  const map: Record<number, string> = { 0: '#ef4444', 1: '#f97316', 2: '#3b82f6', 3: '#10b981' }
+  const map: Record<number, string> = { 0: '#ad4d3b', 1: '#98601f', 2: '#376891', 3: '#157258' }
   return map[level] || '#ef4444'
 }
 </script>
 
 <style scoped>
+.load-more { display: block; margin: 20px auto; }
 .page-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 28px; }
 .page-title { font-size: 28px; font-weight: 700; color: var(--text-primary); letter-spacing: -0.02em; }
 .loading-center { display: flex; justify-content: center; padding: 80px 0; }
 
 /* 统计卡片 */
-.stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 28px; }
-.stat-card { padding: 20px; border: 1px solid var(--border-glass); border-radius: 16px; background: var(--card-bg); text-align: center; transition: all 0.3s ease; }
-.stat-card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.15); }
-.stat-value { font-size: 32px; font-weight: 700; color: var(--text-primary); margin-bottom: 4px; }
-.stat-label { font-size: 13px; color: var(--text-muted); }
-.stat-card.highlight { border-color: #f97316; background: rgba(249,115,22,0.08); }
-.stat-card.highlight .stat-value { color: #f97316; }
-.stat-card.mastered { border-color: #10b981; background: rgba(16,185,129,0.08); }
-.stat-card.mastered .stat-value { color: #10b981; }
+.stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center;
+  padding: 18px 0; margin: 0 0 22px; border-radius: 16px; background: var(--surface); border: 1px solid var(--edge); }
+.stat-card { min-width: 0; text-align: center; }
+.stat-card + .stat-card { border-inline-start: 1px solid var(--edge); }
+.stat-value { font-size: clamp(22px, 3vw, 30px); font-weight: 670; font-variant-numeric: tabular-nums; line-height: 1.3; }
+.stat-label { font-size: 13px; margin-top: 3px; color: var(--text-secondary); }
+.stat-card.highlight .stat-value { color: var(--warm); }
+.stat-card.mastered .stat-value { color: var(--accent); }
 
-@media (max-width: 768px) {
-  .stats-grid { grid-template-columns: repeat(2, 1fr); }
-}
-
-/* 标签切换 */
-.tab-switch { display: flex; gap: 8px; margin-bottom: 28px; }
+.paper-filter, .card-filters { margin-bottom: 16px; }
+.tab-switch { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
 .tab-btn { padding: 10px 24px; border: 1px solid var(--border-glass); border-radius: 12px; background: var(--bg-glass); color: var(--text-muted); cursor: pointer; transition: all 0.3s ease; font-size: 14px; font-weight: 500; }
 .tab-btn:hover { border-color: var(--accent); color: var(--text-secondary); }
-.tab-btn.active { background: var(--accent-gradient); color: #fff; border-color: transparent; box-shadow: 0 4px 16px rgba(99,102,241,0.3); }
+.tab-btn.active { background: var(--accent-light); color: var(--accent); border-color: var(--accent-border); }
 
 /* 空状态 */
 .empty-state { text-align: center; padding: 80px 20px; }
@@ -717,11 +810,11 @@ function getMasteryColor(level: number): string {
 .wq-image { max-width: 100%; border-radius: 10px; margin-bottom: 12px; }
 .wq-option-image { max-width: 55%; border-radius: 10px; margin-bottom: 8px; }
 
-.wq-answers { display: flex; gap: 24px; margin-bottom: 8px; }
+.wq-answers { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 8px; }
 .wq-user-answer, .wq-correct-answer { font-size: 13px; }
 .answer-label { color: var(--text-muted); }
-.answer-value.wrong { color: #ef4444; font-weight: 500; }
-.answer-value.correct { color: #10b981; font-weight: 500; }
+.answer-value.wrong { color: var(--rose); font-weight: 500; }
+.answer-value.correct { color: var(--accent); font-weight: 500; }
 
 .wq-detail { padding: 12px 0; border-top: 1px dashed var(--border-glass); margin-top: 8px; }
 .wq-explanation { margin-bottom: 10px; }
@@ -729,9 +822,11 @@ function getMasteryColor(level: number): string {
 .detail-content { font-size: 14px; color: var(--text-secondary); line-height: 1.7; padding: 10px 14px; background: rgba(59,130,246,0.08); border-radius: 10px; border: 1px solid rgba(59,130,246,0.15); }
 .wq-steps { margin-bottom: 10px; }
 .step-item { font-size: 14px; color: var(--text-secondary); padding: 4px 0 4px 14px; }
-.wq-meta { display: flex; gap: 16px; font-size: 12px; color: var(--text-muted); }
+.wq-meta { display: flex; flex-wrap: wrap; gap: 5px 16px; font-size: 12px; color: var(--text-muted); }
 
-.wq-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
+.wq-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; margin-top: 8px; }
+.wq-actions .danger { margin-left: auto; }
+.wq-actions button { min-height: 38px; }
 
 /* 复习模式 */
 .review-mode { display: flex; flex-direction: column; gap: 24px; }
@@ -815,4 +910,19 @@ function getMasteryColor(level: number): string {
 .oq-answer-value { font-size: 16px; font-weight: 600; color: #10b981; }
 .oq-explanation-content { font-size: 15px; line-height: 1.7; color: var(--text-secondary); }
 .oq-step-item { font-size: 15px; line-height: 1.7; color: var(--text-secondary); padding: 4px 0; }
+.group-title, .wrong-question-card, .review-card { min-width: 0; overflow-wrap: anywhere; }
+.wq-header, .wq-header-left { gap: 6px; flex-wrap: wrap; }
+[role=button]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 640px) {
+  .page-header { margin-bottom: 18px; }
+  .stats-grid { margin-bottom: 16px; padding: 13px 0; }
+  .stat-label { font-size: 12px; }
+  .tab-switch { gap: 6px; margin-bottom: 14px; }
+  .tab-btn { flex: 1; padding: 10px 6px; }
+  .card-filters.learn-row { gap: 6px; font-size: 12px; }
+  .card-filters .learn-btn { padding: 7px 9px; font-size: 13px; min-height: 36px; }
+  .group-header, .wrong-question-card { padding: 14px; }
+  .group-count { margin-right: 2px; flex-shrink: 0; }
+  .review-card { padding: 16px; }
+}
 </style>

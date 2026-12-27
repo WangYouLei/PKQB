@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import pkqb.config.GlobalExceptionHandler.PermissionDeniedException;
+import pkqb.enums.UserRole;
 import pkqb.mapper.UserMapper;
 import pkqb.pojo.dto.admin.AdminLoginRequest;
 import pkqb.pojo.dto.admin.AdminLoginResponse;
@@ -37,11 +38,11 @@ public class AdminAuthServiceImpl implements AdminAuthService {
             throw new IllegalArgumentException("用户名或密码错误");
         }
         // 非管理员返回 403
-        if (user.getRole() == null || user.getRole() != 1) {
+        if (!UserRole.ADMIN.matches(user.getRole())) {
             throw new PermissionDeniedException("该账号无管理员权限");
         }
 
-        String token = jwtUtil.generateToken(user.getId(), user.getUsername());
+        String token = jwtUtil.generateToken(user.getId(), user.getUsername(), user.getAuthVersion());
         log.info("[管理端登录] 管理员 {} 登录成功", user.getUsername());
         return new AdminLoginResponse(token, user.getId(), user.getUsername(), user.getRole());
     }

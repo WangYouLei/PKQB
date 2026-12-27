@@ -126,3 +126,22 @@ tbody tr:hover td { background: var(--bg-hover); }
 .toast-success { background: var(--success); color: #fff; }
 .toast-error { background: var(--danger); color: #fff; }
 @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+
+/* 在窄屏保留所有管理入口，长表格仅在自身区域横向滚动。 */
+.main-content { min-width: 0; }
+.table-card { overflow-x: auto; }
+.nav-link.active { color: #b7bcff; }
+@media (max-width: 760px) {
+  .layout { flex-direction: column; }
+  .sidebar { position: static; width: 100%; min-width: 0; height: auto; display: grid; grid-template-columns: 1fr auto; }
+  .sidebar-logo { padding: 14px 16px; border: none; }
+  .sidebar-footer { grid-column: 2; grid-row: 1; padding: 10px 16px; gap: 8px; border: none; }
+  .sidebar-user { max-width: 24vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sidebar-nav { grid-column: 1 / -1; display: flex; padding: 4px 10px; gap: 4px; overflow-x: auto; }
+  .nav-link { flex-shrink: 0; padding: 10px; }
+  .nav-link svg { display: none; }
+  .main-content { padding: 18px 14px; }
+  .page-header { flex-wrap: wrap; gap: 10px; }
+  .table-card :is(td,th) { white-space: nowrap; }
+  .toolbar :is(.form-input,.form-select) { width: 100%; min-width: 0; }
+}

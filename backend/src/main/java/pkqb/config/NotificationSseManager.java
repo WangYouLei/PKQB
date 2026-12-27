@@ -1,132 +1,118 @@
 package pkqb.config;
 
 import jakarta.annotation.PreDestroy;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import pkqb.auth.LoginSessions;
 
 import java.io.IOException;
-import java.util.List;
-import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 
-/**
- * SSE 连接管理器
- * 管理用户 SSE 连接，支持向指定用户推送通知消息
- * 支持同一用户多端连接
- */
+/** 管理当前应用实例内的通知连接，断线期间的通知依旧可以从通知列表查询。 */
 @Slf4j
 @Component
+@RequiredArgsConstructor
 public class NotificationSseManager {
-
-    /** userId -> 该用户的所有 SseEmitter 列表（支持多端连接） */
-    private static final Map<Long, CopyOnWriteArrayList<SseEmitter>> EMITTERS = new ConcurrentHashMap<>();
-
-    /** 心跳间隔（秒），需小于常见代理的空闲超时（Nginx 默认 60s） */
-    private static final long HEARTBEAT_SECONDS = 25;
-
-    private final ScheduledExecutorService heartbeatScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "sse-heartbeat");
-        t.setDaemon(true);
-        return t;
-    });
-
-    public NotificationSseManager() {
-        // 定时向所有连接发送注释行心跳，防止代理断开空闲连接
-        heartbeatScheduler.scheduleAtFixedRate(this::sendHeartbeat, HEARTBEAT_SECONDS, HEARTBEAT_SECONDS, TimeUnit.SECONDS);
-    }
-
-    @PreDestroy
-    public void destroy() {
-        heartbeatScheduler.shutdownNow();
-    }
+    /** 业务通知发送前复核凭证，避免已经退出或改密的连接继续接收数据。 */
+    private final LoginSessions sessions;
+    /** 按用户主键分组，同一账号可以在多台设备订阅。 */
+    private final ConcurrentHashMap<Long, CopyOnWriteArrayList<Subscription>> connections = new ConcurrentHashMap<>();
 
     /**
-     * 注册新的 SSE 连接
+     * 每个连接独立保存身份，退出一台设备不能影响另一台。
+     * @param identity 登录拦截器验证的身份，不包含原始登录凭证
+     * @param emitter 当前 HTTP 响应的事件发送器
      */
-    public SseEmitter register(Long userId) {
-        SseEmitter emitter = new SseEmitter(0L); // 不超时
-        emitter.onCompletion(() -> remove(userId, emitter));
-        emitter.onTimeout(() -> remove(userId, emitter));
-        emitter.onError(e -> remove(userId, emitter));
+    private record Subscription(LoginSessions.Identity identity, SseEmitter emitter) { }
 
-        EMITTERS.computeIfAbsent(userId, k -> new CopyOnWriteArrayList<>()).add(emitter);
-        log.info("[SSE] 用户连接成功, userId={}, 当前在线人数={}", userId, EMITTERS.size());
-
-        // 立即发一条注释行，让客户端尽早确认连接建立
-        try {
-            emitter.send(SseEmitter.event().comment("connected"));
-        } catch (IOException e) {
-            remove(userId, emitter);
-        }
+    /** 订阅时限不超过本次登录的剩余有效期，注册和移除都按用户原子更新。 */
+    public SseEmitter register(LoginSessions.Identity identity) {
+        var emitter = new SseEmitter(Math.max(1L, identity.expiresAt() - System.currentTimeMillis()));
+        var subscription = new Subscription(identity, emitter);
+        emitter.onCompletion(() -> remove(subscription));
+        emitter.onTimeout(() -> remove(subscription));
+        emitter.onError(error -> remove(subscription));
+        connections.compute(identity.userId(), (id, current) -> {
+            var list = current == null ? new CopyOnWriteArrayList<Subscription>() : current;
+            list.add(subscription);
+            return list;
+        });
+        send(subscription, SseEmitter.event().comment("connected"));
         return emitter;
     }
 
-    /**
-     * 向指定用户发送通知消息（推送到该用户的所有活跃连接）
-     * @param userId 目标用户ID
-     * @param message JSON 格式的消息内容
-     * @return 是否至少有一个连接发送成功
-     */
+    /** 向目标用户仍然有效的各设备发送一条 JSON 通知，返回是否至少有一条发送成功。 */
     public boolean sendToUser(Long userId, String message) {
-        CopyOnWriteArrayList<SseEmitter> userEmitters = EMITTERS.get(userId);
-        if (userEmitters == null || userEmitters.isEmpty()) {
-            log.debug("[SSE] 用户不在线，跳过推送, userId={}", userId);
+        var subscriptions = connections.get(userId);
+        if (subscriptions == null) return false;
+        boolean sent = false;
+        for (var subscription : subscriptions) {
+            try {
+                if (!sessions.current(subscription.identity())) {
+                    close(subscription);
+                    continue;
+                }
+                sent |= send(subscription, SseEmitter.event().name("notification").data(message, MediaType.APPLICATION_JSON));
+            } catch (RuntimeException ex) {
+                log.warn("通知连接暂时无法核验，已跳过本次推送，userId={}，异常类型={}", userId, ex.getClass().getSimpleName());
+            }
+        }
+        return sent;
+    }
+
+    /** 返回当前节点是否有该用户的订阅连接。 */
+    public boolean isUserOnline(Long userId) {
+        return connections.containsKey(userId);
+    }
+
+    /** 返回当前节点的订阅用户数，多台设备只计算一次。 */
+    public int getOnlineCount() {
+        return connections.size();
+    }
+
+    /** 发送失败只移除索引，网络断开时由容器收尾异步请求。 */
+    private boolean send(Subscription subscription, SseEmitter.SseEventBuilder event) {
+        try {
+            subscription.emitter().send(event);
+            return true;
+        } catch (IOException | IllegalStateException ex) {
+            remove(subscription);
             return false;
         }
-
-        boolean anySuccess = false;
-        for (SseEmitter emitter : userEmitters) {
-            try {
-                emitter.send(SseEmitter.event().name("notification").data(message, MediaType.APPLICATION_JSON));
-                anySuccess = true;
-            } catch (Exception e) {
-                log.error("[SSE] 消息推送失败, userId={}, error={}", userId, e.getMessage());
-                remove(userId, emitter);
-            }
-        }
-        return anySuccess;
     }
 
-    /**
-     * 检查用户是否在线
-     */
-    public boolean isUserOnline(Long userId) {
-        return !EMITTERS.getOrDefault(userId, new CopyOnWriteArrayList<>()).isEmpty();
-    }
-
-    /**
-     * 获取当前在线用户数
-     */
-    public int getOnlineCount() {
-        return EMITTERS.size();
-    }
-
-    private void remove(Long userId, SseEmitter emitter) {
-        List<SseEmitter> userEmitters = EMITTERS.get(userId);
-        if (userEmitters != null) {
-            userEmitters.remove(emitter);
-            if (userEmitters.isEmpty()) {
-                EMITTERS.remove(userId);
-                log.info("[SSE] 用户断开连接, userId={}, 当前在线人数={}", userId, EMITTERS.size());
-            }
-        }
-    }
-
-    private void sendHeartbeat() {
-        EMITTERS.forEach((userId, emitters) -> {
-            for (SseEmitter emitter : emitters) {
-                try {
-                    emitter.send(SseEmitter.event().comment("ping"));
-                } catch (Exception e) {
-                    remove(userId, emitter);
-                }
-            }
+    /** 只移除对应设备，保护同一时刻刚建立的其他连接。 */
+    private void remove(Subscription subscription) {
+        connections.computeIfPresent(subscription.identity().userId(), (id, list) -> {
+            list.remove(subscription);
+            return list.isEmpty() ? null : list;
         });
+    }
+
+    /** 主动结束过期订阅并清除引用。 */
+    private void close(Subscription subscription) {
+        remove(subscription);
+        subscription.emitter().complete();
+    }
+
+    /** 心跳只发送注释，无业务内容，不为每个在线设备定时查询数据库。 */
+    @Scheduled(fixedDelay = 25_000)
+    public void sendHeartbeat() {
+        long now = System.currentTimeMillis();
+        connections.values().forEach(list -> list.forEach(subscription -> {
+            if (subscription.identity().expiresAt() <= now) close(subscription);
+            else send(subscription, SseEmitter.event().comment("ping"));
+        }));
+    }
+
+    /** 应用停止时关闭仍然存活的连接，不保留跨实例静态状态。 */
+    @PreDestroy
+    public void destroy() {
+        connections.values().forEach(list -> list.forEach(this::close));
     }
 }

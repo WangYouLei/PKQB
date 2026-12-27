@@ -1,7 +1,13 @@
+import type { QuestionType } from '@/utils/questionTypes'
+
 export interface HtmlFileItem {
   id: number
   userId: number
   fileName: string
+  rubricId?: number | null
+  sourceVersion?: number | null
+  sharingRestricted?: boolean
+  contentType?: string
   isPrivate: boolean  // 是否私有：true=私有（仅自己可见），false=公开（班级可见）
   creatorName?: string
   createTime: string
@@ -49,9 +55,20 @@ export interface QuestionResource {
   sortOrder?: number
 }
 
+export type Region = { left: number; top: number; right: number; bottom: number }
+export interface QuestionOrigin {
+  page?: number | null
+  region?: Region | null
+  locator?: string | null
+  originalAnswer?: string | null
+  suggestedAnswer?: string | null
+  confirmed: boolean
+}
 export interface QuestionItem {
+  origin?: QuestionOrigin | null
+  topic?: string | null
   question: string
-  questionType: 'single_choice' | 'multiple_choice' | 'true_false' | 'short_answer' | 'calculation'
+  questionType: QuestionType
   options: string[]
   answer: string
   explanation: string
@@ -66,6 +83,7 @@ export interface RubricItem {
   id: number
   title: string
   className: string
+  classId?: number | null
   createId: number
   createStudentNo: string
   creatorName?: string
@@ -96,7 +114,15 @@ export interface RubricGenerateResponse {
   createTime: string
 }
 
+export interface ModelChannelOption {
+  value: string
+  label: string
+  vision: boolean
+}
+
 export interface ApiKeyStatus {
+  configuredChannels: string[]
+  channels: ModelChannelOption[]
   hasOwnApiKey: boolean
   currentMode: 'LOCAL' | 'PERSONAL'
   hasRateLimit: boolean
@@ -121,6 +147,7 @@ export interface ModelsEntity {
 }
 
 export interface HistorySessionData {
+  id: string
   role: 'user' | 'assistant'
   content: string
   timestamp: number
@@ -129,6 +156,8 @@ export interface HistorySessionData {
 // ========== 错题本相关类型 ==========
 
 export interface WrongQuestion {
+  /** 作答当时的试卷版本，历史错题可能没有该信息。 */
+  sourceVersion?: number | null
   id: number
   userId: number
   questionId: number
@@ -171,6 +200,7 @@ export interface WrongQuestionPage {
 // ========== 通知相关类型 ==========
 
 export interface NotificationItem {
+  taskId?: string | null
   id: number
   userId: number
   type: string

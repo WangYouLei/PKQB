@@ -12,98 +12,90 @@ import pkqb.mapper.NotificationMapper;
 import pkqb.pojo.entity.NotificationEntity;
 
 import java.time.LocalDateTime;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class NotificationService {
 
+    /**
+     * 浏览器接收的实时通知，字段名兼容已有的 SSE 订阅端。
+     *
+     * @param id 通知主键，持久化失败时为空
+     * @param type 通知业务类型，沿用各通知方法的类型编码
+     * @param title 通知标题
+     * @param message 通知正文
+     * @param timestamp 发送时间，Asia/Shanghai，ISO 本地日期时间格式
+     * @param read 新消息是否已读
+     * @param taskId 上传或解析任务号，其他通知为空
+     */
+    private record NotificationEvent(Long id, String type, String title, String message,
+                                     String timestamp, boolean read, String taskId) {
+    }
+
     private final NotificationSseManager sseManager;
     private final NotificationMapper notificationMapper;
     private final ObjectMapper objectMapper;
 
+    /** 支持不关联任务的普通提醒。 */
     public void notify(Long userId, String type, String title, String message) {
+        notify(userId, type, title, message, null);
+    }
+
+    /** 先持久化通知，再向在线用户推送相同的任务号。 */
+    private void notify(Long userId, String type, String title, String message, String taskId) {
         // 1. 保存到数据库
         NotificationEntity entity = new NotificationEntity();
         entity.setUserId(userId);
         entity.setType(type);
         entity.setTitle(title);
         entity.setMessage(message);
+        entity.setTaskId(taskId);
         entity.setIsRead(false);
         entity.setCreateTime(LocalDateTime.now());
         try {
             notificationMapper.insert(entity);
         } catch (Exception e) {
-            log.error("[通知] 保存到数据库失败, userId={}, type={}", userId, type, e);
+            log.error("[通知] 保存到数据库失败, userId={}, type={}，异常类型={}", userId, type, e.getClass().getSimpleName());
         }
 
         // 2. SSE 实时推送
         try {
-            Map<String, Object> payload = new HashMap<>();
-            payload.put("id", entity.getId());
-            payload.put("type", type);
-            payload.put("title", title);
-            payload.put("message", message);
-            payload.put("timestamp", entity.getCreateTime().toString());
-            payload.put("read", false);
-
+            NotificationEvent payload = new NotificationEvent(entity.getId(), type, title, message,
+                    entity.getCreateTime().toString(), false, taskId);
             String json = objectMapper.writeValueAsString(payload);
             boolean sent = sseManager.sendToUser(userId, json);
 
             if (sent) {
                 log.info("[通知推送] userId={}, type={}, title={}", userId, type, title);
             } else {
-                log.info("[通知推送] 用户不在线，已存库, userId={}, type={}", userId, type);
+                log.info("[通知推送] 本次未推送到在线设备，userId={}, type={}", userId, type);
             }
         } catch (JsonProcessingException e) {
-            log.error("[通知推送] JSON序列化失败, userId={}, type={}", userId, type, e);
+            log.error("[通知推送] JSON序列化失败, userId={}, type={}，异常类型={}", userId, type, e.getClass().getSimpleName());
         }
     }
 
-    public void notifyRubricParseComplete(Long userId, String finalMethod) {
-        notify(userId, "RUBRIC_PARSE_COMPLETE", "题目解析完成",
-                "本次采用「" + finalMethod + "」解析完成，请查看结果");
+    /** 仅在当前执行编号已提交终态后发送一次提醒。 */
+    public void notifyUpload(Long userId, String taskId, pkqb.enums.TaskKind kind, boolean success, String message) {
+        boolean paper = kind == pkqb.enums.TaskKind.PAPER;
+        String type = (paper ? "RUBRIC_PARSE_" : "KNOWLEDGE_UPLOAD_") + (success ? "COMPLETE" : "FAILED");
+        String title = (paper ? "题目解析" : "知识库上传") + (success ? "完成" : "失败");
+        notify(userId, type, title, message, taskId);
     }
 
-    /**
-     * 解析过程中发生降级但最终成功：告知用户失败的模型及原因、最终采用的解析方式，并提示检查模型额度
-     */
-    public void notifyRubricParseCompleteWithFallback(Long userId, String failedModel, String failReason, String finalMethod) {
-        notify(userId, "RUBRIC_PARSE_COMPLETE", "题目解析完成（已自动降级）",
-                failedModel + "解析失败：" + failReason
-                        + "，已自动降级为「" + finalMethod + "」并解析成功，请查看结果。"
-                        + "建议检查" + failedModel + "是否还有额度");
-    }
-
-    public void notifyRubricParseFailed(Long userId, String reason) {
-        notify(userId, "RUBRIC_PARSE_FAILED", "题目解析失败",
-                "AI 解析失败：" + reason + "。建议检查对应模型是否还有额度");
-    }
-
+    /** 通知用户 HTML 导出件已完成。 */
     public void notifyHtmlGenerateComplete(Long userId, String rubricTitle) {
         notify(userId, "HTML_GENERATE_COMPLETE", "HTML生成完成",
                 "试卷「" + rubricTitle + "」HTML 文件已生成，请在文件列表中查看");
     }
 
-    public void notifyKnowledgeUploadComplete(Long userId, String fileName) {
-        notify(userId, "KNOWLEDGE_UPLOAD_COMPLETE", "知识库上传完成",
-                "文档「" + fileName + "」已成功上传到知识库");
-    }
-
-    public void notifyKnowledgeUploadFailed(Long userId, String fileName, String reason) {
-        notify(userId, "KNOWLEDGE_UPLOAD_FAILED", "知识库上传失败",
-                "文档「" + fileName + "」上传失败：" + reason);
-    }
-
-    // ========== REST API 方法 ==========
-
+    /** 按用户查询最近的通知。 */
     public List<NotificationEntity> getNotifications(Long userId) {
         LambdaQueryWrapper<NotificationEntity> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(NotificationEntity::getUserId, userId)
-               .orderByDesc(NotificationEntity::getCreateTime)
+               .orderByDesc(NotificationEntity::getCreateTime, NotificationEntity::getId)
                .last("LIMIT 100");
         return notificationMapper.selectList(wrapper);
     }

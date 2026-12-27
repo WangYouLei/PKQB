@@ -31,6 +31,10 @@ public class RubricRequest {
     @Pattern(regexp = "^[^<>]*$", message = "班级名称不能包含<>字符")
     @Schema(description = "班级名称", example = "计算机1班")
     private String className;
+
+    /** 班级编号。新客户端使用当前账号所属班级的稳定编号，旧客户端仍可只提交名称。 */
+    @jakarta.validation.constraints.Positive(message = "班级编号无效")
+    private Integer classId;
     
     @Schema(description = "创建者ID")
     private Long createId;
@@ -39,7 +43,7 @@ public class RubricRequest {
     private String createStudentNo;
     
     @Schema(description = "是否私有：true=私有（仅自己可见），false=公开（班级可见）")
-    private Boolean isPrivate = false;
+    private Boolean isPrivate;
     
     @Schema(description = "题目列表")
     @Valid

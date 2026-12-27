@@ -1,31 +1,29 @@
 <template>
   <div>
     <div class="page-header">
-      <h2 class="page-title">📁 上传题目</h2>
-      <span class="page-hint">上传题目文件，AI 自动解析题型、答案和解析</span>
+      <h2 class="page-title">导入资料</h2>
+      <router-link class="learn-link" to="/library?scope=drafts">打开校对草稿 →</router-link>
     </div>
-
-    <div class="card" style="padding:32px">
-      <!-- 文件上传 -->
-      <div class="upload-zone" @click="triggerFileInput" @dragover.prevent="dragOver=true" @dragleave="dragOver=false" @drop.prevent="handleDrop" :class="{'drag-over':dragOver}">
-        <div class="upload-zone-icon">📄</div>
-        <div class="upload-zone-text">点击或拖拽题目文件到此处</div>
-        <div class="upload-zone-hint">支持 PDF、DOC、DOCX、TXT 等格式，单个文件不超过 50MB</div>
+    <RecentUploads :items="recent" :error="recentError" :busy="processing" :refreshing="refreshing"
+                   @refresh="refresh" @resume="resumeTask" />
+    <div class="learn-panel learn-stack">
+      <div class="learn-row import-options">
+        <label><input type="checkbox" v-model="paperMode" :disabled="processing" /> 整理成试卷</label>
+        <label><input type="checkbox" v-model="knowledgeMode" :disabled="processing" /> 用于资料答疑</label>
       </div>
-      <input ref="fileInput" type="file" accept=".pdf,.doc,.docx,.txt,.md" style="display:none" @change="handleFileSelect" />
-      <div v-if="selectedFile" style="margin-top:16px;padding:12px 16px;background:var(--accent-light);border-radius:12px;display:flex;justify-content:space-between;align-items:center">
-        <span style="color:var(--accent);font-weight:500">{{ selectedFile.name }}</span>
-        <button class="btn btn-sm btn-ghost" @click="selectedFile=null">移除</button>
+      <p class="learn-small">可以同时选择。试卷需要校对后发布，答疑资料单独入库，默认仅自己可见。两项任务独立处理，模型与索引可能各自产生费用。</p>
+      <DocumentPicker v-model="selectedFile" :paper="paperMode" :disabled="processing" />
+      <div v-if="paperMode" class="learn-row">
+        <button class="learn-btn primary" @click="confirmParse(2)" :disabled="!selectedFile || processing">视觉模型解析</button>
+        <button class="learn-btn" @click="confirmParse(1)" :disabled="!selectedFile || processing">纯文本模型解析</button>
+        <button class="learn-btn" @click="confirmParseLocal" :disabled="!selectedFile || processing">本地解析题目</button>
       </div>
-      <button class="btn btn-primary" style="margin-top:16px" @click="confirmParse(2)" :disabled="!selectedFile || parsing">
-        <span v-if="parsing" class="spinner"></span><span v-else>视觉模型解析</span>
-      </button>
-      <button class="btn btn-secondary" style="margin-top:16px;margin-left:12px" @click="confirmParse(1)" :disabled="!selectedFile || parsing">
-        <span v-if="parsing" class="spinner"></span><span v-else>纯文本模型解析</span>
-      </button>
-      <button class="btn btn-secondary" style="margin-top:16px;margin-left:12px" @click="confirmParseLocal" :disabled="!selectedFile || parsingLocal">
-        <span v-if="parsingLocal" class="spinner"></span><span v-else>本地解析题目</span>
-      </button>
+      <button v-else-if="knowledgeMode" class="learn-btn primary" :disabled="!selectedFile || processing" @click="indexSelected">添加到答疑资料</button>
+      <p v-else class="learn-small">请至少选择一种用途。</p>
+      <div v-if="indexing || indexResult" class="learn-notice" role="status">
+        资料答疑 · {{ indexing ? indexProgress : indexResult }}
+        <router-link class="learn-link" to="/kb-upload">查看索引任务</router-link>
+      </div>
 
       <!-- AI解析实时进度 -->
       <div v-if="parsing && parseProgress" style="margin-top:16px;padding:12px 16px;background:var(--accent-light);border-radius:12px;display:flex;align-items:center;gap:10px">
@@ -41,19 +39,58 @@
       </div>
     </div>
 
-    <!-- 解析结果展示 -->
-    <div v-if="questions.length > 0" class="card" style="padding:32px;margin-top:24px">
-      <div class="result-header">
-        <h3 style="font-size:18px;">解析结果（共 {{ questions.length }} 题）</h3>
-        <div class="result-actions">
-          <button class="btn btn-secondary" @click="toggleEditMode">
-            {{ editMode ? '预览' : '编辑' }}
-          </button>
-          <button class="btn btn-primary" @click="showUploadForm">上传题目</button>
+    <div v-if="draftError" class="learn-error draft-result" role="alert">{{ draftError }}
+      <button v-if="draft && questions.length" class="learn-link" :disabled="draftBusy" @click="saveDraft(true)">另存为新草稿</button>
+    </div>
+    <p v-if="draftBusy" role="status" class="learn-notice draft-result">正在同步私人草稿…</p>
+    <fieldset v-if="questions.length" class="learn-panel proof-set" :disabled="draftBusy || uploadLoading"
+      @pointerdown="timing.active" @focusin="timing.active" @input="timing.active" @wheel.passive="timing.active">
+      <div class="learn-stack">
+        <div class="learn-pair">
+          <h2>校对 {{ questions.length }} 道题</h2>
+          <span class="learn-small">{{ sourceName || '文件名未记录' }} · 仅本人可见</span>
         </div>
+        <div class="learn-row">
+          <input v-model="draftTitle" class="learn-field" placeholder="草稿名称" maxlength="200" aria-label="草稿名称" />
+          <button class="learn-btn" :disabled="!draftTitle.trim() || processing" @click="saveDraft()">保存私人草稿</button>
+          <span class="learn-small" v-if="changed">有未保存的修改</span>
+          <span role="status" v-if="draftSaved" class="learn-kicker">{{ draftSaved }}</span>
+        </div>
+        <div v-if="draft?.expiresAt" class="learn-small">
+          原件仅本人可见，保留至 {{ draft.expiresAt.slice(0,16).replace('T', ' ') }}。
+          <router-link class="learn-link" to="/library?scope=drafts">管理原件</router-link>
+        </div>
+        <div v-else>
+          <label v-if="source && source.size <= 20 * 1024 * 1024" class="learn-row learn-small">
+            <input type="checkbox" v-model="retain" /> 同时私密保存这份原件 30 天，可随时删除。PDF 原件支持框选重识别。
+          </label>
+          <p v-else-if="source" class="learn-small">原件超过 20 MiB，只保存题目和题图。</p>
+          <label v-else-if="sourceName" class="learn-small">原件未留存，可重新选择同名文件进行对照
+            <input type="file" @change="attachFile" />
+          </label>
+        </div>
+        <div class="learn-pair">
+          <div class="learn-row">
+            <button class="learn-link" @click="onlyIssues = !onlyIssues" :disabled="!flagged && !onlyIssues">
+              {{ onlyIssues ? '显示全部题目' : '只看 ' + flagged + ' 道疑问题' }}
+            </button>
+            <button class="learn-link" @click="confirmClear" :disabled="unconfirmed === 0">确认已核对的无异常答案</button>
+          </div>
+          <div class="learn-row">
+            <button class="learn-btn" @click="toggleEditMode">{{ editMode ? '预览' : '编辑' }}</button>
+            <button class="learn-btn primary" @click="showUploadForm" :disabled="processing">上传题目</button>
+          </div>
+        </div>
+        <p class="learn-small">还有 {{ unconfirmed }} 题没有确认答案。填空题用分号分隔各空，等价答案用 || 分隔。数值容差可写成 3.14 ± 0.01。</p>
       </div>
-      
-      <div v-for="(q, idx) in questions" :key="idx" class="question-card">
+      <div v-for="(q, idx) in questions" :key="questionKey(q)" v-show="!onlyIssues || issues[idx].length" class="question-card">
+        <ProofActions :question="q" :issues="issues[idx]" :comparing="comparing === idx"
+          @compare="comparing = comparing === idx ? undefined : idx" @revert="revert(idx)" />
+        <SourceCompare v-if="comparing === idx" :draft="draft" :original="originals[idx]" :current="q" :file="source"
+          @replace="value => replace(idx, value)" />
+        <label class="learn-row learn-small topic-input">知识点
+          <input class="learn-field" v-model="q.topic" placeholder="可选，例如条件概率" maxlength="120"/>
+        </label>
         <div class="question-header">
           <span class="question-number">第 {{ idx + 1 }} 题</span>
           <!-- 查看模式：显示题型 -->
@@ -65,11 +102,7 @@
           <!-- 编辑模式：选择题型 -->
           <template v-else>
             <select v-model="q.questionType" class="type-select">
-              <option value="single_choice">单选题</option>
-              <option value="multiple_choice">多选题</option>
-              <option value="true_false">判断题</option>
-              <option value="short_answer">简答题</option>
-              <option value="calculation">计算题</option>
+              <option v-for="(label, code) in questionTypes" :key="code" :value="code">{{ label }}</option>
             </select>
           </template>
         </div>
@@ -124,6 +157,11 @@
           </template>
         </div>
         
+        <div v-if="editMode && ['single_choice','multiple_choice'].includes(q.questionType)" class="learn-row">
+          <button class="learn-link" :disabled="q.options.length >= 26" @click="q.options.push('')">＋ 添加选项</button>
+          <button v-if="q.options.length" class="learn-link danger" @click="removeLastOption(q)">移除末项</button>
+        </div>
+
         <!-- 计算题步骤 -->
         <div v-if="!editMode && q.questionType === 'calculation' && q.calculationSteps && q.calculationSteps.length" class="calculation-steps">
           <strong>计算步骤：</strong>
@@ -133,7 +171,7 @@
         </div>
         <div v-else-if="editMode && q.questionType === 'calculation'" class="form-group">
           <label class="form-label">计算步骤（每行一步）</label>
-          <textarea v-model="q.calculationStepsText" class="form-input" rows="3" placeholder="步骤1&#10;步骤2&#10;步骤3"></textarea>
+          <textarea :value="q.calculationStepsText" @input="updateSteps(q, ($event.target as HTMLTextAreaElement).value)" class="form-input" rows="3" placeholder="步骤1&#10;步骤2&#10;步骤3"></textarea>
         </div>
         
         <!-- 答案 -->
@@ -156,7 +194,7 @@
           <textarea v-model="q.explanation" class="form-input" rows="2"></textarea>
         </div>
       </div>
-    </div>
+    </fieldset>
 
     <!-- 上传题目弹窗 -->
     <div v-if="showUploadModal" class="modal-overlay" @click.self="showUploadModal = false">
@@ -175,13 +213,13 @@
             <input v-model="rubricTitle" class="form-input" placeholder="请输入试卷标题" />
           </div>
           <div class="form-group">
-            <label class="form-label">班级名称 *</label>
-            <input v-model="rubricClassName" class="form-input" placeholder="请输入班级名称" />
+            <label class="form-label">所属班级</label>
+            <div class="form-input" aria-live="polite">{{ shareLabel }}</div>
           </div>
           <div class="form-group" style="display:flex;align-items:center;justify-content:space-between">
             <label class="form-label" style="margin-bottom:0">是否公开（班级可见）</label>
             <label class="toggle">
-              <input :checked="!rubricIsPrivate" @change="rubricIsPrivate = !($event.target as HTMLInputElement).checked" type="checkbox" />
+              <input :disabled="!shareClass || checkingClass" :checked="!rubricIsPrivate" @change="rubricIsPrivate = !($event.target as HTMLInputElement).checked" type="checkbox" />
               <span class="toggle-slider"></span>
             </label>
           </div>
@@ -202,9 +240,18 @@
           </div>
         </template>
 
+        <label v-if="questions.length > 100" class="learn-row">
+          本次发布范围
+          <select v-model="chunk" class="learn-field">
+            <option v-for="i in Math.ceil(questions.length / 100)" :key="i" :value="i-1">第 {{ (i-1)*100+1 }} 至 {{ Math.min(i*100, questions.length) }} 题</option>
+          </select>
+        </label>
+        <div class="learn-notice">
+          将在{{ publishScope }}发布 {{ batch.length }} 题，{{ batch.filter(q => !q.origin?.confirmed || !q.answer?.trim()).length }} 题暂按自评处理。发布内容包括题面、配图、选项、已确认的答案、解析和步骤。原件、草稿、私人笔记和未采纳的单题建议不随卷共享。
+        </div>
         <div style="display:flex;gap:12px;margin-top:24px">
           <button class="btn btn-secondary" @click="showUploadModal = false">取消</button>
-          <button class="btn btn-primary" @click="handleUploadRubric" :disabled="uploadLoading || !canSubmit">
+          <button class="btn btn-primary" @click="handleUploadRubric" :disabled="processing || !canSubmit">
             <span v-if="uploadLoading" class="spinner"></span><span v-else>确定上传</span>
           </button>
         </div>
@@ -244,7 +291,7 @@
       <div class="modal-content">
         <h3 style="font-size:18px;margin-bottom:16px">⚠️ 确认解析</h3>
         <p style="color:var(--text-muted);margin-bottom:24px">
-          将使用<strong>{{ pendingModelType === 2 ? '视觉模型' : '纯文本模型' }}</strong>解析，可能需要几分钟时间，请耐心等待。解析过程中会显示实时进度，请勿关闭页面。
+          将使用<strong>{{ pendingModelType === 2 ? '视觉模型' : '纯文本模型' }}</strong>解析，可能需要几分钟时间，请耐心等待。提交后可在近期任务中查看。视觉识别失败时会尝试文本解析，使用平台模型的任务计一次额度。
         </p>
         <div style="display:flex;gap:12px">
           <button class="btn btn-secondary" @click="showParseConfirm = false">取消</button>
@@ -256,9 +303,18 @@
 </template>
 
 <script setup lang="ts">
+import DocumentPicker from '@/components/DocumentPicker.vue'
+import RecentUploads from '@/components/RecentUploads.vue'
+import { useUploadTask } from '@/composables/useUploadTask'
 import QuestionMath from '../components/QuestionMath.vue'
-import { ref, computed, onUnmounted } from 'vue'
-import { apiAddRubricFile, apiAddRubricFileLocal, apiAppendRubricQuestions, apiGetMyRubrics, apiGetPublicRubrics, apiUploadResourceImage, apiGetRubricParseTask } from '@/api'
+import { getTypeLabel as typeLabel, questionTypes, splitSteps } from '@/utils/questionTypes'
+import { ref, computed, watch, onMounted, onScopeDispose, onActivated, onDeactivated } from 'vue'
+import { usePaperDraft } from '@/composables/usePaperDraft'
+import { cleanQuestion } from '@/utils/proofreading'
+import ProofActions from '@/components/ProofActions.vue'
+import SourceCompare from '@/components/SourceCompare.vue'
+import { apiCreateRubric, apiAddRubricFileLocal, apiAppendRubricQuestions, apiGetMyRubrics, apiGetPublicRubrics, apiUploadResourceImage } from '@/api'
+import { usePaperSharing } from '@/composables/usePaperSharing'
 import { useUserStore } from '@/stores/user'
 import type { QuestionItem, QuestionResource, RubricItem } from '@/types'
 import { getQuestionImages, getOptionImage, getAnswerImage, getExplanationImage } from '@/composables/useQuestionResources'
@@ -266,13 +322,82 @@ import { getQuestionImages, getOptionImage, getAnswerImage, getExplanationImage 
 const userStore = useUserStore()
 
 const selectedFile = ref<File|null>(null)
-const dragOver = ref(false)
-const fileInput = ref<HTMLInputElement|null>(null)
-const parsing = ref(false)
+const { recent, recentError, refreshing, refresh, busy: parsing, progress: parseProgress, run } = useUploadTask('PAPER')
 const parsingLocal = ref(false)
-const parseProgress = ref('')  // AI异步解析进度文案
+const pendingImages = ref(0)
 const parseResult = ref<{ success: boolean; message: string } | null>(null)
-const questions = ref<QuestionItem[]>([])
+const props = defineProps<{ draftId?: string }>()
+const { questions, originals, draft, timing, source, sourceName, title: draftTitle, retain, busy: draftBusy, changed,
+  error: draftError, saved: draftSaved, onlyIssues, comparing, issues, flagged, unconfirmed, checkpoint, reset, begin,
+  open: openDraft, save: saveDraft, revert, replace, confirmClear } = usePaperDraft()
+const paperMode = ref(true)
+const knowledgeMode = ref(false)
+const indexResult = ref('')
+const { busy: indexing, progress: indexProgress, run: indexFile } = useUploadTask('KNOWLEDGE', false)
+const processing = computed(() => parsing.value || indexing.value || parsingLocal.value || uploadLoading.value || draftBusy.value || pendingImages.value > 0)
+const ids = new WeakMap<QuestionItem, number>()
+let counter = 0
+function questionKey(q: QuestionItem) {
+  if (!ids.has(q)) ids.set(q, ++counter)
+  return ids.get(q)!
+}
+function attachFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (file.name !== sourceName.value || !file.size) { draftError.value = '请选择原来的同名文件'; return }
+  draftError.value = ''
+  source.value = file
+  retain.value = false
+}
+function removeLastOption(q: QuestionItem) {
+  if (!q.options.length) return
+  const key = String.fromCharCode(64 + q.options.length)
+  q.options.pop()
+  removeResource(q, 'option_image', key)
+  if (q.origin) q.origin.confirmed = false
+}
+async function indexSelected() {
+  const file = selectedFile.value
+  if (!knowledgeMode.value || !file || indexing.value) return
+  indexResult.value = ''
+  try {
+    const result = await indexFile({file})
+    if (result) indexResult.value = result.message || (result.status === 'SUCCESS' ? '索引已完成' : '索引失败，请稍后重试')
+  } catch (e) { indexResult.value = (e as Error)?.message || '无法提交索引任务' }
+}
+function warn(event: BeforeUnloadEvent) {
+  if (changed.value) { event.preventDefault(); event.returnValue = true }
+}
+function pauseWhenHidden() {
+  if (document.hidden) timing.pause()
+}
+onMounted(() => {
+  if (typeof window !== 'undefined') window.addEventListener?.('beforeunload', warn)
+  if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', pauseWhenHidden)
+})
+onScopeDispose(() => {
+  if (typeof window !== 'undefined') window.removeEventListener?.('beforeunload', warn)
+  if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', pauseWhenHidden)
+})
+let inactive = false
+watch(() => props.draftId, id => {
+  if (id && !inactive) void openDraft(id)
+}, { immediate: true })
+onDeactivated(() => {
+  inactive = true
+  timing.pause()
+  showUploadModal.value = showParseConfirm.value = showExamListModal.value = false
+  comparing.value = undefined
+})
+onActivated(() => {
+  if (!inactive) return
+  inactive = false
+  if (questions.value.length) timing.active()
+  const id = props.draftId || draft.value?.id
+  if (id) void openDraft(id, true)
+})
 const editMode = ref(false)
 
 // 上传题目表单相关
@@ -282,9 +407,12 @@ const pendingModelType = ref<number>(2)  // 待解析的模型类型
 const showExamListModal = ref(false)  // 试卷列表弹窗
 const uploadLoading = ref(false)
 const rubricTitle = ref('')
-const rubricClassName = ref('')
-const rubricIsPrivate = ref(false)
+const { target: shareClass, loading: checkingClass, label: shareLabel, refresh: refreshClass } = usePaperSharing()
+const rubricIsPrivate = ref(true)
 const examList = ref<RubricItem[]>([])  // 试卷列表（公开+用户）
+watch(() => props.draftId, () => {
+  showUploadModal.value = showParseConfirm.value = showExamListModal.value = false
+})
 const examListLoading = ref(false)
 
 // 上传模式：new=新建试卷，existing=加入已有试卷
@@ -293,46 +421,20 @@ const myRubrics = ref<RubricItem[]>([])
 const myRubricsLoading = ref(false)
 const selectedRubricId = ref<number | null>(null)
 
+const chunk = ref(0)
+watch(questions, () => { chunk.value = 0 })
+const batch = computed(() => questions.value.slice(chunk.value * 100, (chunk.value + 1) * 100))
+const publishScope = computed(() => {
+  if (uploadMode.value === 'new') return rubricIsPrivate.value ? '个人空间（仅自己）' : '班级“' + shareLabel.value + '”'
+  const target = myRubrics.value.find(p => p.id === selectedRubricId.value)
+  if (!target) return '所选试卷'
+  return target.isPrivate || !target.classId ? '个人试卷“' + target.title + '”' : '班级“' + target.className + '”的试卷“' + target.title + '”'
+})
 const canSubmit = computed(() =>
   uploadMode.value === 'new'
-    ? rubricTitle.value.trim() !== '' && rubricClassName.value.trim() !== ''
+    ? rubricTitle.value.trim() !== '' && !checkingClass.value && (rubricIsPrivate.value || !!shareClass.value)
     : selectedRubricId.value !== null
 )
-
-function triggerFileInput() { fileInput.value?.click() }
-
-/** 与后端 multipart 上限保持一致，超限时提前拦截，避免白等上传 */
-const MAX_FILE_SIZE = 50 * 1024 * 1024
-
-function acceptFile(file: File): boolean {
-  if (file.size > MAX_FILE_SIZE) {
-    alert('文件超过 50MB 上限，请拆分后上传')
-    return false
-  }
-  return true
-}
-
-function handleFileSelect(e: Event) {
-  const t = e.target as HTMLInputElement
-  if (t.files && t.files[0] && acceptFile(t.files[0])) selectedFile.value = t.files[0]
-}
-function handleDrop(e: DragEvent) {
-  dragOver.value = false
-  if (e.dataTransfer?.files && e.dataTransfer.files[0] && acceptFile(e.dataTransfer.files[0])) {
-    selectedFile.value = e.dataTransfer.files[0]
-  }
-}
-
-function typeLabel(type: string): string {
-  const map: Record<string, string> = {
-    single_choice: '单选题',
-    multiple_choice: '多选题',
-    true_false: '判断题',
-    short_answer: '简答题',
-    calculation: '计算题'
-  }
-  return map[type] || type
-}
 
 function toggleEditMode() {
   editMode.value = !editMode.value
@@ -345,7 +447,9 @@ function removeResource(q: QuestionItem, type: string, label?: string) {
 }
 
 async function uploadImageToResource(q: QuestionItem, type: string, label: string, file: File) {
+  const draft = checkpoint()
   const res = await apiUploadResourceImage(file)
+  if (!draft.current() || !questions.value.includes(q)) return
   if (res.code === 200 && res.data?.url) {
     if (!q.resources) q.resources = []
     // 如果同 type+label 已存在，替换
@@ -367,7 +471,11 @@ function triggerImageUpload(q: QuestionItem, type: string, label: string) {
   input.onchange = async () => {
     const file = input.files?.[0]
     if (!file) return
-    await uploadImageToResource(q, type, label, file)
+    if (draftBusy.value || uploadLoading.value || !questions.value.includes(q)) return
+    pendingImages.value++
+    try { await uploadImageToResource(q, type, label, file) }
+    catch (e) { if (questions.value.includes(q)) draftError.value = (e as Error).message || '图片上传失败' }
+    finally { pendingImages.value-- }
   }
   input.click()
 }
@@ -375,8 +483,8 @@ function triggerImageUpload(q: QuestionItem, type: string, label: string) {
 // 上传题目 - 显示弹窗
 function showUploadForm() {
   rubricTitle.value = ''
-  rubricClassName.value = userStore.className || ''
-  rubricIsPrivate.value = false
+  rubricIsPrivate.value = true
+  void refreshClass()
   uploadMode.value = 'new'
   selectedRubricId.value = null
   showUploadModal.value = true
@@ -398,21 +506,24 @@ async function switchUploadMode(mode: 'new' | 'existing') {
   }
 }
 
+function updateSteps(q: QuestionItem, text: string) {
+  q.calculationStepsText = text
+  q.calculationSteps = splitSteps(text)
+}
+
 // 构造题目数据
 function buildRubricsPayload() {
-  return questions.value.map(q => ({
-    question: q.question,
-    questionType: q.questionType,
-    options: q.options || [],
-    answer: q.answer,
-    explanation: q.explanation || '',
-    calculationSteps: q.calculationSteps && q.calculationSteps.length > 0 ? q.calculationSteps : [],
-    resources: q.resources || []
-  }))
+  return batch.value.map(cleanQuestion)
 }
 
 // 提交题目到后端
 async function handleUploadRubric() {
+  if (processing.value) return
+  const current = checkpoint().current
+  if (!batch.value.length || batch.value.some(q => !q.question?.trim())) {
+    alert('请检查本次发布范围和题干，不能上传空白题目')
+    return
+  }
   // 加入已有试卷
   if (uploadMode.value === 'existing') {
     if (!selectedRubricId.value) {
@@ -422,6 +533,7 @@ async function handleUploadRubric() {
     uploadLoading.value = true
     try {
       const res = await apiAppendRubricQuestions(selectedRubricId.value, buildRubricsPayload())
+      if (!current()) return
       if (res.code === 200) {
         showUploadModal.value = false
         alert('题目已成功加入所选试卷！')
@@ -438,7 +550,7 @@ async function handleUploadRubric() {
   }
 
   // 新建试卷
-  if (!rubricTitle.value.trim() || !rubricClassName.value.trim()) {
+  if (!canSubmit.value) {
     alert('请填写完整的试卷信息')
     return
   }
@@ -446,23 +558,17 @@ async function handleUploadRubric() {
   try {
     const payload = {
       title: rubricTitle.value,
-      className: rubricClassName.value,
+      className: shareClass.value?.className ?? '未关联班级',
+      classId: shareClass.value?.id,
       createId: userStore.userId,
       createStudentNo: userStore.studentNo,
       isPrivate: rubricIsPrivate.value,
       rubrics: buildRubricsPayload()
     }
     
-    const res = await fetch('/api/rubric/add-rubric', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'token': userStore.token
-      },
-      body: JSON.stringify(payload)
-    })
-    const result = await res.json()
-    
+    const result = await apiCreateRubric(payload, batch.value.length === questions.value.length ? timing.seconds() : undefined)
+    if (!current()) return
+
     if (result.code === 200) {
       showUploadModal.value = false
       alert('上传成功！')
@@ -478,32 +584,24 @@ async function handleUploadRubric() {
 }
 
 function resetForm() {
+  myRubrics.value = []
+  if (questions.value.length > 100) {
+    const start = chunk.value * 100 + 1
+    const end = Math.min(start + 99, questions.value.length)
+    parseResult.value = { success: true, message: '第 ' + start + ' 至 ' + end + ' 题已发布。校对稿已保留，可继续选择其他范围。' }
+    if (end < questions.value.length) chunk.value++
+    return
+  }
   selectedFile.value = null
-  questions.value = []
+  reset()
   parseResult.value = null
   rubricTitle.value = ''
-  rubricClassName.value = ''
-  rubricIsPrivate.value = false
+  rubricIsPrivate.value = true
   editMode.value = false
 }
 
-// AI异步解析：轮询定时器与清理
-let parsePollTimer: ReturnType<typeof setTimeout> | null = null
-function stopPolling() {
-  if (parsePollTimer !== null) {
-    clearTimeout(parsePollTimer)
-    parsePollTimer = null
-  }
-}
-onUnmounted(stopPolling)
-
-function applyParsedQuestions(questionsArr: QuestionItem[], serverMessage?: string) {
-  questions.value = questionsArr.map((q) => ({
-    ...q,
-    // 处理 calculationStepsText
-    calculationStepsText: q.calculationSteps?.join('\n') || ''
-  }))
-  // 后端会在 message 中提示“部分页/段解析失败”，优先展示，避免用户误以为结果完整
+function applyParsedQuestions(questionsArr: QuestionItem[], serverMessage?: string, file?: File, name?: string) {
+  begin(questionsArr, name, file)
   parseResult.value = {
     success: true,
     message: serverMessage && serverMessage !== 'success'
@@ -512,95 +610,55 @@ function applyParsedQuestions(questionsArr: QuestionItem[], serverMessage?: stri
   }
 }
 
-async function handleFileParse() {
-  if (!selectedFile.value) return
-  parsing.value = true
-  editMode.value = false
+async function processPaper(input: { file: File; modelType: number } | { taskId: string }) {
   parseResult.value = null
-  parseProgress.value = '正在上传文件并提交解析任务...'
-  let pollFailCount = 0
+  const current = checkpoint().current
   try {
-    // 1. 提交异步解析任务
-    const submitRes = await apiAddRubricFile(selectedFile.value, pendingModelType.value)
-    if (submitRes.code !== 200 || !submitRes.data) {
-      parseResult.value = { success: false, message: submitRes.message || '提交解析任务失败' }
-      return
+    const status = await run(input)
+    if (!current() || !status) return
+    if (status.status === 'SUCCESS' && status.result?.length) {
+      if (questions.value.length && !window.confirm('已有题目尚在页面中。用本次解析结果替换当前题目吗？')) return
+      editMode.value = false
+      applyParsedQuestions(status.result, status.message, 'file' in input ? input.file : undefined,
+        recent.value.find(item => item.taskId === status.taskId)?.fileName)
+    } else {
+      parseResult.value = { success: false, message: status.message || '没有可恢复的题目' }
     }
-    const taskId = submitRes.data
-
-    // 2. 轮询任务状态（3秒一次；连续3次查询失败则终止）
-    await new Promise<void>((resolve) => {
-      const poll = async () => {
-        try {
-          const res = await apiGetRubricParseTask(taskId)
-          pollFailCount = 0
-          if (res.code === 200 && res.data) {
-            const task = res.data
-            if (task.status === 'RUNNING') {
-              parseProgress.value = task.message || 'AI解析中...'
-              parsePollTimer = setTimeout(poll, 3000)
-              return
-            }
-            if (task.status === 'SUCCESS' && task.result && task.result.length > 0) {
-              applyParsedQuestions(task.result, task.message)
-            } else if (task.status === 'SUCCESS') {
-              parseResult.value = { success: false, message: 'AI解析结果为空' }
-            } else {
-              parseResult.value = {
-                success: false,
-                message: task.message || 'AI解析失败，可能原因：题目数量过多等，可以尝试减少题目数量或者使用"本地解析题目"功能'
-              }
-            }
-          } else {
-            // 任务不存在/已过期/无权限
-            parseResult.value = { success: false, message: res.message || '查询解析任务失败' }
-          }
-        } catch {
-          pollFailCount++
-          if (pollFailCount >= 3) {
-            parseResult.value = { success: false, message: '查询解析进度连续失败，请稍后在通知中心查看结果' }
-          } else {
-            parsePollTimer = setTimeout(poll, 3000)
-            return
-          }
-        }
-        resolve()
-      }
-      parsePollTimer = setTimeout(poll, 1000)
-    })
   } catch (e: unknown) {
-    const errorMsg = (e as Error).message || 'AI解析失败'
-    parseResult.value = {
-      success: false,
-      message: `AI解析失败，可能原因：题目数量过多等，可以尝试减少题目数量或者使用"本地解析题目"功能\n\n错误详情：${errorMsg}`
-    }
-  } finally {
-    stopPolling()
-    parseProgress.value = ''
-    parsing.value = false
+    if (current()) parseResult.value = { success: false, message: (e as Error).message || '解析失败，请查看近期任务' }
   }
 }
 
+function handleFileParse() {
+  if (knowledgeMode.value) void indexSelected()
+  if (!parsingLocal.value && selectedFile.value) return processPaper({ file: selectedFile.value, modelType: pendingModelType.value })
+}
+
+function resumeTask(taskId: string) {
+  if (!parsingLocal.value && !uploadLoading.value) return processPaper({ taskId })
+}
+
 async function handleFileParseLocal() {
-  if (!selectedFile.value || !userStore.userId) return
+  if (parsing.value || parsingLocal.value || !selectedFile.value || !userStore.userId) return
+  if (questions.value.length && !window.confirm('已有校对稿。使用本次解析结果替换当前内容？')) return
+  if (knowledgeMode.value) void indexSelected()
+  const file = selectedFile.value
+  const context = checkpoint()
   parsingLocal.value = true
   parseResult.value = null
   try {
-    const res = await apiAddRubricFileLocal(selectedFile.value)
+    const res = await apiAddRubricFileLocal(file)
+    if (!context.current()) return
     if (res.code === 200 && res.data) {
+      if (context.edited() && !window.confirm('等待解析期间你修改了校对稿。确认用解析结果替换吗？')) return
       // 后端直接返回数组对象，不需要再 JSON.parse
       const questionsArr = Array.isArray(res.data) ? res.data : []
-      questions.value = questionsArr.map((q) => ({
-        ...q,
-        // 处理 calculationStepsText
-        calculationStepsText: q.calculationSteps?.join('\n') || ''
-      }))
-      parseResult.value = { success: true, message: `成功解析 ${questionsArr.length} 道题目` }
+      applyParsedQuestions(questionsArr, res.message, file)
     } else {
       parseResult.value = { success: false, message: res.message || '本地解析失败' }
     }
   } catch (e: unknown) {
-    parseResult.value = { success: false, message: (e as Error).message || '本地解析失败' }
+    if (context.current()) parseResult.value = { success: false, message: (e as Error).message || '本地解析失败' }
   } finally { parsingLocal.value = false }
 }
 
@@ -648,11 +706,6 @@ function confirmParseLocal() {
 .page-header { display: flex; align-items: center; justify-content:space-between; margin-bottom: 24px; }
 .page-title { font-size: 24px; font-weight: 700; color: var(--text-primary); }
 .page-hint { font-size: 14px; color: var(--text-muted); }
-.upload-zone { border: 2px dashed var(--border-color); border-radius: 16px; padding: 48px 24px; text-align: center; cursor: pointer; transition: all 0.2s; }
-.upload-zone:hover, .upload-zone.drag-over { border-color: var(--accent); background: var(--accent-light); }
-.upload-zone-icon { font-size: 48px; margin-bottom: 12px; }
-.upload-zone-text { font-size: 16px; color: var(--text-primary); margin-bottom: 4px; }
-.upload-zone-hint { font-size: 13px; color: var(--text-muted); }
 .upload-result { margin-top: 24px; padding: 16px 20px; border-radius: 12px; display: flex; align-items: center; gap: 12px; }
 .upload-result.success { background: rgba(34,197,94,0.1); border: 1px solid rgba(34,197,94,0.3); }
 .upload-result.error { background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.3); }
@@ -728,4 +781,18 @@ function confirmParseLocal() {
 .exam-badge { font-size:12px;padding:2px 8px;border-radius:12px; }
 .exam-badge.public { background:rgba(34,197,94,0.1);color:#22c55e; }
 .exam-badge.private { background:rgba(59,130,246,0.1);color:#3b82f6; }
+.proof-set { min-width: 0; margin-top: 22px; }
+.import-options label { font-weight: 600; cursor: pointer; }
+.proof-set input[type="checkbox"], .import-options input { width: 17px; height: 17px; vertical-align: middle; accent-color: var(--jade); }
+.draft-result { margin-top: 16px; }
+.proof-set .question-card { margin-block: 20px 0; overflow-wrap: anywhere; }
+.topic-input { margin-bottom: 14px; }
+.proof-set .question-header, .proof-set .option-edit-item { flex-wrap: wrap; }
+.proof-set .option-input { min-width: 140px; }
+@media (max-width: 660px) {
+  .proof-set .question-card { padding: 14px; }
+  .proof-set .option-edit-item { gap: 6px; }
+  .proof-set .option-input { width: 70%; min-width: 0; }
+  .modal-content { padding: 18px; }
+}
 </style>

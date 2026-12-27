@@ -1,6 +1,5 @@
 package pkqb.service.strategy.impl;
 
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import pkqb.enums.RubricQuestionTypeEnum;
@@ -9,7 +8,6 @@ import pkqb.service.strategy.QuestionExtractStrategy;
 
 import java.util.regex.Matcher;
 
-@Slf4j
 @Component
 @Order(4)
 public class SingleChoiceQuestionStrategy implements QuestionExtractStrategy {
@@ -36,7 +34,6 @@ public class SingleChoiceQuestionStrategy implements QuestionExtractStrategy {
         if (questionText == null) {
             return null;
         }
-        log.debug("[单选题策略] 处理题目: {}", questionText);
         
         QuestionExtractResult result = new QuestionExtractResult();
         String answer = null;

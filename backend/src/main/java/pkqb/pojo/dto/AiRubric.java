@@ -71,6 +71,14 @@ public class AiRubric {
     @Schema(description = "题目关联的资源列表（图片等）")
     private List<AiResource> resources;
 
+    /** 导入定位和校对记录，旧客户端及手工录入允许不提供。 */
+    @jakarta.validation.Valid
+    private QuestionOrigin origin;
+
+    /** 本人整理的知识点标签，用于题库检索与同类题筛选。 */
+    @jakarta.validation.constraints.Size(max = 120)
+    private String topic;
+
     @Data
     @Schema(description = "题目关联资源")
     public static class AiResource {

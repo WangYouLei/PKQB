@@ -3,19 +3,19 @@ package pkqb.config;
 import com.alibaba.cloud.ai.graph.agent.Agent;
 import com.alibaba.cloud.ai.graph.agent.ReactAgent;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
-import pkqb.enums.ApiKeyMode;
-import pkqb.enums.ModelChannel;
+import pkqb.enums.ModelType;
 import pkqb.pojo.entity.ModelsEntity;
 import pkqb.service.UserApiKeyService;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+/** 按当前账号的模型配置版本选择聊天、知识库或解题代理，并管理各自的缓存。 */
 @Component
 @Slf4j
 public class ReactAgentFactory {
@@ -28,15 +28,18 @@ public class ReactAgentFactory {
     private final ReactAgentUserConfig reactAgentUserConfig;
     private final UserApiKeyService userApiKeyService;
 
-    private final Map<Long, ReactAgent> userChatAgentCache = new ConcurrentHashMap<>();
-    private final Map<Long, ReactAgent> userRagAgentCache = new ConcurrentHashMap<>();
-    private final Map<Long, ReactAgent> userSimpleAgentCache = new ConcurrentHashMap<>();
-    private final Map<Long, Agent> userMultiModelAgentCache = new ConcurrentHashMap<>();
+    private final Map<Long, Cached<ChatPlan>> userChatAgentCache = new ConcurrentHashMap<>();
+    private final Map<Long, Cached<ChatPlan>> userRagAgentCache = new ConcurrentHashMap<>();
+    /** 主模型、辅助模型和回答署名共用的版本缓存。 */
+    private final Map<Long, Cached<SolutionPlan>> primarySolutions = new ConcurrentHashMap<>();
+    /** 显式独立复核使用的已配置协作模型组合。 */
+    private final Map<Long, Cached<SolutionPlan>> solutions = new ConcurrentHashMap<>();
 
+    /** 为同类型的各场景代理指定名称，避免注入依赖编译器保留的形参名。 */
     public ReactAgentFactory(
-            ReactAgent chatReactAgent,
-            ReactAgent ragReactAgent,
-            ReactAgent simpleReactAgent,
+            @Qualifier("chatReactAgent") ReactAgent chatReactAgent,
+            @Qualifier("ragReactAgent") ReactAgent ragReactAgent,
+            @Qualifier("simpleReactAgent") ReactAgent simpleReactAgent,
             ReactAgentUserConfig reactAgentUserConfig,
             UserApiKeyService userApiKeyService) {
         this.chatReactAgent = chatReactAgent;
@@ -46,165 +49,107 @@ public class ReactAgentFactory {
         this.userApiKeyService = userApiKeyService;
     }
 
-    public ReactAgent getChatReactAgent(Long userId) {
-        ApiKeyMode mode = userApiKeyService.getApiKeyMode(userId);
-        if (mode == ApiKeyMode.LOCAL) {
-            return chatReactAgent;
-        }
-        return getOrCreateUserChatReactAgent(userId);
-    }
-
-    public ReactAgent getRagReactAgent(Long userId) {
-        ApiKeyMode mode = userApiKeyService.getApiKeyMode(userId);
-        if (mode == ApiKeyMode.LOCAL) {
-            return ragReactAgent;
-        }
-        return getOrCreateUserRagReactAgent(userId);
-    }
-
-    public ReactAgent getSimpleReactAgent(Long userId) {
-        ApiKeyMode mode = userApiKeyService.getApiKeyMode(userId);
-        if (mode == ApiKeyMode.LOCAL) {
-            return simpleReactAgent;
-        }
-        return getOrCreateUserSimpleReactAgent(userId);
-    }
-
     /**
-     * 获取多模型Agent（用于AI解答功能）
-     * 如果用户配置了主模型和辅助模型，则使用多模型模式
-     * 否则使用单模型模式
-     * 
-     * @param userId 用户ID
-     * @return Agent
+     * 对话代理和计量方式作为同一缓存项失效，调用期间不再二次推断。
+     * @param agent 已使用对应渠道配置创建的代理
+     * @param platform 使用平台凭据时为 true
      */
-    public Agent getMultiModelReactAgent(Long userId) {
-        ApiKeyMode mode = userApiKeyService.getApiKeyMode(userId);
-        if (mode == ApiKeyMode.LOCAL) {
-            return ragReactAgent;
-        }
-        
-        if (userApiKeyService.supportsMultiModel(userId)) {
-            return getOrCreateMultiModelReactAgent(userId);
-        }
-        
-        return getOrCreateUserRagReactAgent(userId);
-    }
+    public record ChatPlan(ReactAgent agent, boolean platform) { }
 
-    /**
-     * 检查用户是否支持多模型查询
-     * @param userId 用户ID
-     * @return 是否支持多模型查询
-     */
-    public boolean supportsMultiModel(Long userId) {
-        return userApiKeyService.supportsMultiModel(userId);
-    }
-
-    private ReactAgent getOrCreateUserChatReactAgent(Long userId) {
-        evictIfNeeded(userChatAgentCache);
-        return userChatAgentCache.computeIfAbsent(userId, id -> {
-            ModelsEntity mainModel = userApiKeyService.getMainModel(id);
-            String apiKey = resolveApiKey(id, mainModel);
-
-            if (apiKey == null) {
-                log.warn("[ReactAgent工厂] 用户 {} 没有主模型渠道的个人 API Key，使用默认 ChatReactAgent", id);
-                return chatReactAgent;
-            }
-            return reactAgentUserConfig.createUserChatReactAgent(apiKey, mainModel);
-        });
-    }
-
-    private ReactAgent getOrCreateUserRagReactAgent(Long userId) {
-        evictIfNeeded(userRagAgentCache);
-        return userRagAgentCache.computeIfAbsent(userId, id -> {
-            ModelsEntity mainModel = userApiKeyService.getMainModel(id);
-            String apiKey = resolveApiKey(id, mainModel);
-
-            if (apiKey == null) {
-                log.warn("[ReactAgent工厂] 用户 {} 没有主模型渠道的个人 API Key，使用默认 RagReactAgent", id);
-                return ragReactAgent;
-            }
-            return reactAgentUserConfig.createUserRagReactAgent(apiKey, mainModel);
-        });
-    }
-
-    private ReactAgent getOrCreateUserSimpleReactAgent(Long userId) {
-        evictIfNeeded(userSimpleAgentCache);
-        return userSimpleAgentCache.computeIfAbsent(userId, id -> {
-            ModelsEntity mainModel = userApiKeyService.getMainModel(id);
-            String apiKey = resolveApiKey(id, mainModel);
-
-            if (apiKey == null) {
-                log.warn("[ReactAgent工厂] 用户 {} 没有主模型渠道的个人 API Key，使用默认 SimpleReactAgent", id);
-                return simpleReactAgent;
-            }
-            return reactAgentUserConfig.createUserSimpleReactAgent(apiKey, mainModel);
+    /** 分开缓存普通聊天与知识库代理。使用配置版本检查保障跨实例配置变更可见。 */
+    public ChatPlan chatPlan(Long userId, boolean rag) {
+        var cache = rag ? userRagAgentCache : userChatAgentCache;
+        evictIfNeeded(cache);
+        return cached(cache, userId, id -> {
+            var selected = userApiKeyService.selectModel(id, ModelType.MAIN);
+            if (selected.key() == null) return new ChatPlan(rag ? ragReactAgent : chatReactAgent, true);
+            ReactAgent agent = rag ? reactAgentUserConfig.createUserRagReactAgent(selected.key(), selected.model())
+                    : reactAgentUserConfig.createUserChatReactAgent(selected.key(), selected.model());
+            return new ChatPlan(agent, false);
         });
     }
 
     /**
-     * 创建或获取多模型Agent
-     * 使用Multi-agent模式：ParallelAgent让辅助模型并行回答，SequentialAgent整合结果
+     * 解题期间固定的执行计划，缓存只持有构造完毕的代理和署名信息。
+     * @param agent 各解题分支共用的代理，每个分支使用独立线程标识
+     * @param main 主模型显示名
+     * @param assistants 辅助模型显示名，顺序与代理输出一致
+     * @param platform 是否由平台提供解题模型凭据
      */
-    private Agent getOrCreateMultiModelReactAgent(Long userId) {
-        evictIfNeeded(userMultiModelAgentCache);
-        return userMultiModelAgentCache.computeIfAbsent(userId, id -> {
-            ModelsEntity mainModel = userApiKeyService.getMainModel(id);
-            if (mainModel == null) {
-                log.warn("[ReactAgent工厂] 用户 {} 没有主模型，使用默认 RagReactAgent", id);
-                return ragReactAgent;
-            }
+    public record SolutionPlan(Agent agent, String main, List<String> assistants, boolean platform) {
+        /** 防止调用期间修改署名顺序。 */
+        public SolutionPlan {
+            assistants = List.copyOf(assistants);
+        }
+    }
 
-            String mainApiKey = resolveApiKey(id, mainModel);
-            if (mainApiKey == null) {
-                log.warn("[ReactAgent工厂] 用户 {} 的主模型渠道没有个人 API Key，使用默认 RagReactAgent", id);
-                return ragReactAgent;
-            }
-
-            List<ModelsEntity> assistantModels = userApiKeyService.getAssistantModels(id);
-            List<ModelsEntity> usableAssistants = new ArrayList<>();
-            Map<String, String> channelKeys = new HashMap<>();
-            channelKeys.put(channelCode(mainModel), mainApiKey);
-            for (ModelsEntity assistant : assistantModels) {
-                String assistantKey = resolveApiKey(id, assistant);
-                if (assistantKey != null) {
-                    usableAssistants.add(assistant);
-                    channelKeys.putIfAbsent(channelCode(assistant), assistantKey);
-                } else {
-                    log.warn("[ReactAgent工厂] 用户 {} 的辅助模型 {} 所属渠道 {} 没有 API Key，已跳过该辅助模型",
-                            id, assistant.getModelName(), channelCode(assistant));
-                }
-            }
-
-            if (usableAssistants.isEmpty()) {
-                log.info("[ReactAgent工厂] 用户 {} 没有可用辅助模型，使用单模型模式", id);
-                return reactAgentUserConfig.createUserRagReactAgent(mainApiKey, mainModel);
-            }
-
-            log.info("[ReactAgent工厂] 用户 {} 使用多模型模式，主模型: {}, 辅助模型数量: {}",
-                    id, mainModel.getModelName(), usableAssistants.size());
-            return reactAgentUserConfig.createMultiModelReactAgent(channelKeys, mainModel, usableAssistants);
+    /** 每次解题只解析一次配置，版本变化只影响后续的新请求。 */
+    public SolutionPlan primarySolutionPlan(Long userId) {
+        evictIfNeeded(primarySolutions);
+        return cached(primarySolutions, userId, id -> {
+            var main = userApiKeyService.selectModel(id, ModelType.MAIN);
+            if (main.key() == null) return new SolutionPlan(simpleReactAgent, "主模型", List.of(), true);
+            String name = main.model() == null ? "主模型" : main.model().getModelName();
+            return new SolutionPlan(reactAgentUserConfig.createUserSimpleReactAgent(main.key(), main.model()),
+                    name, List.of(), false);
         });
     }
 
-    /**
-     * 根据模型所属渠道取对应用户 API Key；模型为空时按阿里云百炼处理
-     */
-    private String resolveApiKey(Long userId, ModelsEntity model) {
-        ModelChannel channel = model != null ? model.getModelChannelEnum() : ModelChannel.DASHSCOPE;
-        return userApiKeyService.getPlainApiKey(userId, channel);
+    /** 用户显式请求深入核对时才启用已配置的辅助模型。 */
+    public SolutionPlan solutionPlan(Long userId) {
+        evictIfNeeded(solutions);
+        return cached(solutions, userId, this::createSolutionPlan);
     }
 
-    private String channelCode(ModelsEntity model) {
-        ModelChannel channel = model != null ? model.getModelChannelEnum() : ModelChannel.DASHSCOPE;
-        return channel.getCode();
+    /** 用一份渠道配置构造实际代理。已选择的个人模型缺少密钥时交由配置服务拒绝调用。 */
+    private SolutionPlan createSolutionPlan(Long userId) {
+        var selection = userApiKeyService.selectSolution(userId);
+        var main = selection.main();
+        if (main.key() == null) return new SolutionPlan(simpleReactAgent, "主模型", List.of(), true);
+        String name = main.model() == null ? "主模型" : main.model().getModelName();
+        if (selection.assistants().isEmpty()) {
+            return new SolutionPlan(reactAgentUserConfig.createUserSimpleReactAgent(main.key(), main.model()),
+                    name, List.of(), false);
+        }
+        Map<String, String> keys = new HashMap<>();
+        keys.put(main.model().getModelChannelEnum().getCode(), main.key());
+        for (var assistant : selection.assistants()) {
+            keys.putIfAbsent(assistant.model().getModelChannelEnum().getCode(), assistant.key());
+        }
+        var helpers = selection.assistants().stream().map(UserApiKeyService.Selection::model).toList();
+        Agent agent = reactAgentUserConfig.createMultiModelReactAgent(keys, main.model(), helpers);
+        return new SolutionPlan(agent, name, helpers.stream().map(ModelsEntity::getModelName).toList(), false);
     }
 
+    /** 配置版本与使用该版本创建的代理。 */
+    private record Cached<T>(long version, T agent) { }
+
+    /** 缓存命中必须与当前数据库配置版本一致，构建期间发生变更则丢弃过期实例。 */
+    private <T> T cached(Map<Long, Cached<T>> cache, Long userId, java.util.function.Function<Long, T> create) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            long version = userApiKeyService.configurationVersion(userId);
+            Cached<T> result = cache.compute(userId, (id, existing) -> {
+                if (existing != null && existing.version() == version) return existing;
+                T agent = create.apply(id);
+                return userApiKeyService.configurationVersion(id) == version ? new Cached<>(version, agent) : null;
+            });
+            if (result != null) return result.agent();
+        }
+        throw new IllegalStateException("模型配置刚刚变更，请重试");
+    }
+
+    /** 配置事务提交后立即释放旧实例，其他节点在下次读取时按配置版本失效。 */
+    @org.springframework.context.event.EventListener
+    public void configurationChanged(ModelConfigurationChanged changed) {
+        clearUserCache(changed.userId());
+    }
+
+    /** 清除该用户当前节点的所有角色缓存。 */
     public void clearUserCache(Long userId) {
         userChatAgentCache.remove(userId);
         userRagAgentCache.remove(userId);
-        userSimpleAgentCache.remove(userId);
-        userMultiModelAgentCache.remove(userId);
+        primarySolutions.remove(userId);
+        solutions.remove(userId);
         log.info("[ReactAgent工厂] 清除用户 {} 的 ReactAgent 缓存", userId);
     }
 

@@ -73,6 +73,6 @@ public enum ModelChannel {
                 return channel;
             }
         }
-        return DASHSCOPE;
+        throw new IllegalArgumentException("未识别的模型渠道 " + code);
     }
 }

@@ -36,7 +36,7 @@ public class UserController {
     }
 
     @PutMapping("/password")
-    @Operation(summary = "修改密码", description = "修改用户密码")
+    @Operation(summary = "修改密码", description = "校验原密码并修改密码，成功后全部设备需重新登录")
     public Result<Void> updatePassword(
             @Parameter(description = "用户ID") @RequestAttribute("userId") Long userId,
             @Valid @RequestBody UpdatePasswordRequest request) {

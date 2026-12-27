@@ -3,16 +3,17 @@ package pkqb.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import pkqb.config.GlobalExceptionHandler.ResourceNotFoundException;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import pkqb.config.GlobalExceptionHandler.PermissionDeniedException;
+import pkqb.config.GlobalExceptionHandler.ResourceNotFoundException;
+import pkqb.mapper.ClassMapper;
+import pkqb.mapper.UserMapper;
 import pkqb.pojo.dto.LoginRequest;
 import pkqb.pojo.dto.LoginResponse;
 import pkqb.pojo.dto.RegisterRequest;
-import pkqb.mapper.ClassMapper;
-import pkqb.mapper.UserMapper;
 import pkqb.pojo.entity.ClassEntity;
 import pkqb.pojo.entity.UserEntity;
 import pkqb.service.OssService;
@@ -33,6 +34,8 @@ public class UserServiceImpl implements UserService {
     private final ClassMapper classMapper;
     private final JwtUtil jwtUtil;
     private final OssService ossService;
+    /** 个人注册不直接获得班级资源，申请在同一事务内记录。 */
+    private final pkqb.classroom.MembershipService memberships;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -57,25 +60,18 @@ public class UserServiceImpl implements UserService {
             throw new IllegalArgumentException("学号已被注册");
         }
 
-        String className = request.getClassName().trim();
-        LambdaQueryWrapper<ClassEntity> classWrapper = new LambdaQueryWrapper<>();
-        classWrapper.eq(ClassEntity::getClassName, className);
-        ClassEntity classEntity = classMapper.selectOne(classWrapper);
-        if (classEntity == null) {
-            throw new IllegalArgumentException("班级不存在，请重新输入");
-        }
-        Integer classId = classEntity.getId();
-
         UserEntity user = new UserEntity();
         user.setUsername(request.getUsername());
         user.setPasswordHash(Argon2idUtil.hash(request.getPassword()));
         user.setStudentNo(request.getStudentNo());
-        user.setClassId(classId);
 
         try {
             userMapper.insert(user);
         } catch (org.springframework.dao.DuplicateKeyException e) {
             throw new IllegalArgumentException("用户名或学号已存在");
+        }
+        if (request.getClassName() != null && !request.getClassName().isBlank()) {
+            memberships.apply(user.getId(), request.getClassName());
         }
     }
 
@@ -99,7 +95,7 @@ public class UserServiceImpl implements UserService {
             throw new PermissionDeniedException("学号或密码错误");
         }
 
-        String token = jwtUtil.generateToken(user.getId(), user.getUsername());
+        String token = jwtUtil.generateToken(user.getId(), user.getUsername(), user.getAuthVersion());
 
         String className = null;
         if (user.getClassId() != null) {
@@ -109,7 +105,7 @@ public class UserServiceImpl implements UserService {
             }
         }
 
-        String avatarUrl = getAvatarUrl(user.getAvatarUrl(), user.getId());
+        String avatarUrl = getAvatarUrl(user.getAvatarUrl());
 
         return new LoginResponse(
                 token,
@@ -122,51 +118,48 @@ public class UserServiceImpl implements UserService {
         );
     }
 
-    private String getAvatarUrl(String objectKey, Long userId) {
+    /** 登录响应将库中的头像对象路径转换为可访问地址。 */
+    private String getAvatarUrl(String objectKey) {
         if (objectKey == null || objectKey.trim().isEmpty()) {
             return null;
         }
         return ossService.getPublicUrl(objectKey);
     }
 
+    /** 加锁串行更新本人头像。重复确认同一对象时直接返回，旧头像仅在事务成功提交后清理。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public String updateAvatar(Long userId, String objectKey) {
-        log.info("开始更新用户 {} 的头像, objectKey: {}", userId, objectKey);
-
-        // 安全校验：objectKey 必须位于当前用户自己的头像目录下，
-        // 防止恶意传入他人对象Key（如知识库、试卷文件）导致换头像时被 ossService.remove 删除
-        String expectedPrefix = "avatar/" + userId + "/";
-        if (objectKey == null || !objectKey.startsWith(expectedPrefix)) {
-            log.warn("[头像更新] 拒绝非法objectKey, userId={}, objectKey={}", userId, objectKey);
-            throw new IllegalArgumentException("非法的头像文件路径");
-        }
-
-        UserEntity existingUser = userMapper.selectById(userId);
-        String oldAvatarUrl = (existingUser != null && existingUser.getAvatarUrl() != null && !existingUser.getAvatarUrl().isEmpty())
-                ? existingUser.getAvatarUrl() : null;
-
-        // 先更新DB
-        UserEntity user = new UserEntity();
-        user.setId(userId);
-        user.setAvatarUrl(objectKey);
-        userMapper.updateById(user);
-        log.info("用户 {} 更新头像成功: {}", userId, objectKey);
-
-        // DB更新成功后再删旧头像
-        if (oldAvatarUrl != null) {
-            try {
-                ossService.remove(oldAvatarUrl);
-                log.info("删除用户 {} 的旧头像成功: {}", userId, oldAvatarUrl);
-            } catch (Exception e) {
-                log.warn("删除用户 {} 的旧头像失败: {}", userId, e.getMessage());
-            }
-        }
-
+        if (!ownedAvatar(userId, objectKey)) throw new IllegalArgumentException("非法的头像文件路径");
+        UserEntity current = userMapper.selectOne(new LambdaQueryWrapper<UserEntity>()
+                .select(UserEntity::getId, UserEntity::getAvatarUrl)
+                .eq(UserEntity::getId, userId).last("FOR UPDATE"));
+        if (current == null) throw new ResourceNotFoundException("用户不存在");
+        String oldKey = current.getAvatarUrl();
         String publicUrl = ossService.getPublicUrl(objectKey);
-        log.info("生成公开URL: {}", publicUrl);
+        if (objectKey.equals(oldKey)) return publicUrl;
 
+        UserEntity patch = new UserEntity();
+        patch.setId(userId);
+        patch.setAvatarUrl(objectKey);
+        if (userMapper.updateById(patch) != 1) throw new ResourceNotFoundException("用户不存在");
+        if (ownedAvatar(userId, oldKey)) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                /** 回滚时旧头像仍由账号引用，不执行此清理。 */
+                @Override
+                public void afterCommit() {
+                    ossService.delete(oldKey);
+                }
+            });
+        }
         return publicUrl;
+    }
+
+    /** 只允许当前账号的单层对象名，兼容原来的时间戳和新生成的随机编号。 */
+    private boolean ownedAvatar(Long userId, String key) {
+        if (userId == null || key == null || key.contains("..")) return false;
+        String prefix = "avatar/" + userId + "/";
+        return key.startsWith(prefix) && key.substring(prefix.length()).matches("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}");
     }
 
     @Override
@@ -192,7 +185,11 @@ public class UserServiceImpl implements UserService {
         UserEntity user = new UserEntity();
         user.setId(userId);
         user.setUsername(username);
-        userMapper.updateById(user);
+        try {
+            userMapper.updateById(user);
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            throw new IllegalArgumentException("用户名或学号已存在");
+        }
         log.info("用户 {} 更新用户名成功: {}", userId, username);
     }
 
@@ -218,10 +215,9 @@ public class UserServiceImpl implements UserService {
             throw new PermissionDeniedException("原密码错误");
         }
         
-        UserEntity updateUser = new UserEntity();
-        updateUser.setId(userId);
-        updateUser.setPasswordHash(Argon2idUtil.hash(newPassword));
-        userMapper.updateById(updateUser);
+        if (userMapper.changePassword(userId, user.getAuthVersion(), Argon2idUtil.hash(newPassword)) != 1) {
+            throw new IllegalArgumentException("账号或密码已变更，请重新登录");
+        }
         log.info("用户 {} 更新密码成功", userId);
     }
 }

@@ -30,6 +30,10 @@ const parts = computed(() => splitQuestionMath(props.text ?? ''))
 }
 
 .math-formula {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  vertical-align: middle;
   white-space: normal;
   overflow-wrap: normal;
 }

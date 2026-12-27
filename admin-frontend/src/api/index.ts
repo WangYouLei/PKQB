@@ -13,6 +13,8 @@ import type {
 export const apiAdminLogin = (data: { username: string; password: string }) =>
   post<AdminLoginResponse>('/admin/auth/login', data)
 
+export const apiAdminLogout = () => post<void>('/admin/auth/logout')
+
 // ========== 账号管理 ==========
 export const apiAdminUserPage = (params: AdminUserQuery) =>
   get<IPage<AdminUserVO>>('/admin/user/page', params as unknown as Record<string, unknown>)

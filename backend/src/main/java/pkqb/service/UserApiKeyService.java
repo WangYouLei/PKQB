@@ -7,9 +7,36 @@ import pkqb.pojo.entity.ModelsEntity;
 import pkqb.pojo.dto.ModelValidationResult;
 
 import java.util.List;
-import java.util.Map;
+import pkqb.pojo.dto.ApiKeyStatusResponse;
 
+/** 维护个人模型与凭据，并为调用端生成版本一致的配置。 */
 public interface UserApiKeyService {
+
+    /**
+     * 当前调用专用配置，从同一份已提交记录中选择模型和渠道凭据。不得写入缓存、日志或接口响应。
+     * @param model 用户指定的主模型或视觉模型，空值表示渠道默认模型
+     * @param key 仅供构造客户端使用的个人密钥，空值表示平台凭据
+     */
+    record Selection(ModelsEntity model, @com.fasterxml.jackson.annotation.JsonIgnore String key) {
+        /** 避免异常诊断时输出密钥或用户的模型配置。 */
+        @Override
+        public String toString() {
+            return "Selection[platform=" + (key == null) + "]";
+        }
+    }
+
+    /** 选择主模型或视觉模型，存在配置但凭据不可用时拒绝调用，避免误用平台额度。 */
+    Selection selectModel(Long userId, ModelType type);
+
+    /**
+     * 仅供解题代理构造期间使用，禁止持久化或写入响应及日志。
+     * @param main 主模型和对应凭据
+     * @param assistants 同一配置版本下允许参与解题的辅助模型，按汇总顺序排列
+     */
+    record SolutionSelection(Selection main, List<Selection> assistants) { }
+
+    /** 读取一次配置，构造本次解题所需的主模型和辅助模型。 */
+    SolutionSelection selectSolution(Long userId);
 
     /**
      * 各类型模型最大数量限制
@@ -49,7 +76,7 @@ public interface UserApiKeyService {
      * @param userId 用户ID
      * @return 状态字段集合
      */
-    Map<String, Object> getApiKeyStatusView(Long userId);
+    ApiKeyStatusResponse getApiKeyStatusView(Long userId);
 
     /**
      * 删除用户所有渠道的 API Key 及所有模型
@@ -82,17 +109,7 @@ public interface UserApiKeyService {
     /**
      * 检查用户是否配置了任意渠道的 API Key
      */
-    default boolean hasUserOwnApiKey(Long userId) {
-        return getApiKeyStatus(userId).values().stream().anyMatch(Boolean::booleanValue);
-    }
-
-    /**
-     * 获取用户各渠道 API Key 的配置状态
-     *
-     * @param userId 用户ID
-     * @return channel -> 是否已配置
-     */
-    Map<String, Boolean> getApiKeyStatus(Long userId);
+    boolean hasUserOwnApiKey(Long userId);
 
     /**
      * 获取用户的模型渠道
@@ -136,11 +153,11 @@ public interface UserApiKeyService {
      */
     ModelsEntity getVisionModel(Long userId);
 
-    /**
-     * 保存用户模型
-     * @param model 模型实体
-     */
-    void saveUserModel(ModelsEntity model);
+    /** 获取持久化配置版本，个人智能体不得跨版本复用。 */
+    long configurationVersion(Long userId);
+
+    /** 校验渠道密钥和模型能力，远程验证完成后短事务写入。 */
+    void addUserModel(Long userId, String name, ModelType type, ModelChannel channel);
 
     /**
      * 删除用户模型

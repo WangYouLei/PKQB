@@ -56,7 +56,7 @@ public class AdminUserController {
     }
 
     @PutMapping("/{id}/password")
-    @Operation(summary = "重置密码", description = "管理员重置指定账号密码")
+    @Operation(summary = "重置密码", description = "重置指定账号的密码，全部设备需重新登录")
     public Result<Void> resetPassword(@PathVariable Long id, @Valid @RequestBody AdminResetPasswordRequest request) {
         adminUserService.resetPassword(id, request.getNewPassword());
         return Result.success("密码重置成功", null);

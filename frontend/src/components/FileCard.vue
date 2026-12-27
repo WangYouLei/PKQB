@@ -76,7 +76,8 @@
             <label class="form-label">文件名称</label>
             <input v-model="editForm.fileName" class="form-input" placeholder="请输入文件名称" />
           </div>
-          <div class="form-group" style="display:flex;align-items:center;justify-content:space-between">
+          <p v-if="file.sharingRestricted" class="form-label">原卷尚未共享，这份导出文件仅自己可见。</p>
+        <div v-else class="form-group" style="display:flex;align-items:center;justify-content:space-between">
             <label class="form-label" style="margin-bottom:0">是否公开（班级可见）</label>
             <label class="toggle">
               <input :checked="!editForm.isPrivate" @change="editForm.isPrivate = !($event?.target as HTMLInputElement)?.checked" type="checkbox" />
@@ -143,10 +144,12 @@ async function submitEdit() {
   
   editLoading.value = true
   try {
-    const res = await apiUpdateFile(props.file.id, editForm.fileName, editForm.isPrivate)
+    const res = await apiUpdateFile(props.file.id, editForm.fileName, props.file.sharingRestricted ? undefined : editForm.isPrivate)
     if (res.code === 200) {
       showEditModal.value = false
       emit('updated', res.data)
+    } else {
+      alert(res.message || '修改文件失败')
     }
   } catch (e) {
     console.error('修改文件失败', e)

@@ -1,6 +1,6 @@
-# PKQB · 智能题库生成系统
+# PKQB · 个人题库与学习工作台
 
-> 基于 **Spring AI Alibaba ReactAgent** 的 AI 驱动题库管理与智能学习平台，融合 RAG 知识库问答、AI 自动出题、SM-2 间隔复习等能力，面向学生群体提供"出题 — 练习 — 错题巩固 — 智能答疑"的闭环学习体验。
+> 用自己的试卷练习，换设备接着答。答错后可以查讲义、记错因，几天后再用一道新题验证掌握情况。参见[学习工作台使用与验收](docs/学习工作台.md)和[数据库升级说明](docs/修复与升级说明.md)。
 
 > 语言：[中文](README.md) | [English](README_EN.md)
 
@@ -23,11 +23,11 @@
 
 ## 项目概述
 
-PKQB（智能题库生成系统）是一个前后端分离的 AI 教育应用，核心解决三个问题：
+可用学号或个人编号注册，班级选填。登录后从三个入口开始。
 
-1. **AI 自动出题**：上传 Word/PDF 试卷或输入知识点，AI 自动结构化提取 6 种题型（单选/多选/填空/判断/计算/简答），并生成答案、解析与计算步骤。
-2. **RAG 知识库问答**：学生上传学习资料构建私有/班级知识库，基于两阶段检索（向量粗排 + qwen3-rerank 精排）的 RAG 进行精准答疑。
-3. **错题间隔复习**：基于 SM-2 记忆曲线算法，对做错的题目自动收集并安排科学的复习计划。
+1. **今日学习**优先展示未完成练习、班级作业、到期复习和复测。新用户可以先做三道样题。
+2. **错题本**区分答错、待核对和暂停复习，保留原卷版本、提示使用情况、个人笔记和复习历史。
+3. **资料库**集中管理个人资料、班级共享、题库和校对草稿。可以把一份 Word 或 PDF 用于试卷整理、知识库答疑或两者兼用。新资料默认私有。
 
 系统采用 **Spring Boot 3.2 + Vue 3** 技术栈，集成 **Spring AI Alibaba 1.1.2** 的 ReactAgent 多 Agent 框架，通过 SSE（Server-Sent Events）实现 AI 流式对话输出与实时通知推送。
 
@@ -37,18 +37,19 @@ PKQB（智能题库生成系统）是一个前后端分离的 AI 教育应用，
 
 | 模块 | 功能说明 |
 |------|----------|
-| **用户认证** | 注册 / 登录 / 登出，JWT Token 认证，Argon2id 密码加密 |
+| **用户认证** | 注册、登录、单设备退出，Argon2id 密码哈希，改密后全部会话失效 |
 | **模型管理** | 用户自定义 API Key（加密存储），支持阿里云百炼 / OpenAI 兼容等多渠道，配置主模型、辅助模型与视觉模型 |
 | **文件管理** | Word/PDF 解析、图片识别、阿里云 OSS 对象存储、班级文件共享，单文件上限 50MB |
-| **题库管理** | 试卷 CRUD、批量管理、6 种题型、AI 自动生成、导出 HTML 试卷 |
+| **练习** | 按版本保存进度和答题记录，服务端统一判分，支持等价数值、逐空比对、自评与改卷复核 |
+| **题库管理** | 六种题型、私人收藏和组卷、原卷对照、局部重识别、试卷编辑及 HTML 导出 |
 | **AI 对话** | ReactAgent 多 Agent 对话 + RAG 知识库问答，SSE 流式输出 |
-| **AI 解题** | 拍照/上传题目，AI 识别并给出答案与解析 |
-| **错题本** | 错题自动收集、SM-2 间隔重复复习、4 级掌握度统计 |
+| **AI 解题** | 结构化解答、按需独立复核、讲义版本定位、题内讲解与个人变式草稿 |
+| **错题本** | 按错因记录、间隔复习、同版复盘和第 3 至 7 天的同类题复测，目前提供三个概率知识点 |
 | **通知系统** | SSE 实时推送，7 种通知类型，消息中心管理 |
-| **班级管理** | 班级创建、文件共享、公开题库 |
+| **班级管理** | 申请入班、审批、按班授权教师、按发布名册布置作业与查看汇总 |
 | **历史管理** | 聊天历史保存、删除、重新生成回复、用量统计 |
 | **审计日志** | AOP 切面记录关键操作，接口限流保护 |
-| **管理端** | 独立管理后台（admin-frontend），管理员独立登录接口，账号管理（分页查询/新增/编辑/逻辑删除/重置密码）、班级管理（CRUD） |
+| **管理端** | 独立登录与退出、账号和班级管理、入班审批、教师授权、学习成效汇总 |
 
 ![系统用例图](docs/系统用例图.png)
 
@@ -63,9 +64,11 @@ PKQB（智能题库生成系统）是一个前后端分离的 AI 教育应用，
 - **客户端层**：浏览器 / 移动端
 - **前端展示层**：学生端 Vue 3 + TypeScript + Vite + Pinia + Axios；管理端独立项目 admin-frontend（同技术栈，端口 3001）
 - **网关代理层**：Nginx 反向代理 + 静态托管
-- **后端服务层**：Spring Boot 3.2（端口 5555），含 Auth / File / AI / Rubric / Wrong / Notification / User 7 大业务模块 + admin 管理端模块
+- **后端服务层**　Spring Boot 3.2，按账号、试卷、练习、文档、会话和知识库拆分业务代码。文档任务由同一应用的工作线程领取。
 - **AI 能力层**：Spring AI Alibaba / DashScope / OpenAI 兼容接口 / ReactAgent / RAG
-- **数据存储层**：MySQL 8.0（业务数据）+ Redis（缓存/向量库/会话记忆）+ 阿里云 OSS（对象存储）
+- **数据存储层**　MySQL 8 保存业务数据和任务状态，Redis 保存历史消息、配额、缓存与向量索引，阿里云 OSS 保存文件。
+
+参阅[模块与回归指南](docs/架构与回归.md)和[升级步骤](docs/修复与升级说明.md)。
 
 ### 功能模块结构
 
@@ -81,15 +84,15 @@ PKQB（智能题库生成系统）是一个前后端分离的 AI 教育应用，
 |------|------|------|------|
 | **核心框架** | Spring Boot | 3.2.5 | Web 框架、自动配置 |
 | **AI 框架** | Spring AI Alibaba | 1.1.2.0 | ReactAgent 多 Agent，统一接入 DashScope 与 OpenAI 兼容渠道 |
-| **AI 工具** | Spring AI | 1.1.2 | Vector Store、Tika/PDF Document Reader、Advisors、OpenAI Starter |
+| **AI 工具** | Spring AI | 1.1.2 | 对话、结构化输出、向量检索和文本切分 |
 | **ORM** | MyBatis-Plus | 3.5.5 | 数据持久化、分页、代码生成 |
 | **数据库** | MySQL | 8.0+ | 业务数据存储 |
 | **缓存/向量库** | Redis | 8.0+ | 缓存、Redis Vector Store、ReactAgent 会话记忆 |
 | **Redis 客户端** | Jedis / Redisson | 5.2.0 / 3.27.2 | 连接池、分布式锁（RedisSaver） |
 | **对象存储** | 阿里云 OSS | SDK 3.18.1 | 文件、试卷 HTML、头像存储 |
-| **文档解析** | Apache POI / PDFBox | 5.4.0 / 3.0.7 | Word / PDF 文档解析 |
+| **文档解析** | Apache Tika / PDFBox / POI | 3.2.3 / 3.0.7 / 5.4.0 | 有界正文提取、PDF 分页与 Office 文档处理 |
 | **认证** | JJWT | 0.12.5 | JWT Token 生成与校验 |
-| **密码加密** | Argon2 (argon2-jvm) | 2.11 | PHC 冠军密码哈希算法 |
+| **密码哈希** | Argon2id | argon2-jvm 2.11 | 登录校验 |
 | **实时通信** | SseEmitter (Spring MVC) | - | 通知实时推送（Server-Sent Events） |
 | **API 文档** | springdoc-openapi | 2.5.0 | OpenAPI 3.0 文档 |
 | **AOP** | spring-boot-starter-aop | - | 审计日志切面 |
@@ -126,7 +129,7 @@ PKQB（智能题库生成系统）是一个前后端分离的 AI 教育应用，
 **关键设计**：
 - **SummarizationHook**：长对话自动摘要压缩，当上下文超过 4000 tokens 触发，保留最近 20 条消息，避免 Token 溢出同时保留短期记忆。
 - **ModelCallLimitHook**：限制 Agent 单轮工具调用次数上限为 3，防止 Agent 陷入无限循环。
-- **MemorySaver**：会话状态持久化，支持基于 sessionId 的多轮对话恢复。
+- **对话历史**　Redis 保存已提交的问答。每页 40 条，提交给模型的历史最多 20 轮完整问答、32,000 个 UTF-16 代码单元。重新生成只取原问题之前的历史，结束后释放临时检查点。
 
 详见 [ReactAgentConfig.java](backend/src/main/java/pkqb/config/ReactAgentConfig.java)。
 
@@ -154,7 +157,7 @@ Step 2: 精排（qwen3-rerank 语义重排序）
 - 粗排使用 Spring AI 的 `VectorStore.similaritySearch()`，基于 Redis Vector Store 的向量索引。
 - 精排调用阿里百炼 `qwen3-rerank` 模型（自研 [DashScopeRerankService](backend/src/main/java/pkqb/service/DashScopeRerankService.java)），对粗排结果做语义相关性重排序。
 - 失败降级：rerank 调用异常时返回粗排原始顺序前 N 篇，保证可用性。
-- **数据隔离**：通过 `RAGSearchTool` 的过滤表达式实现"私有知识库 + 班级公开知识库"的权限隔离。
+- **可见性校验**先按用户和班级筛选，再批量复核文件状态、上传者及当前权限，只有已发布的文档才参与重排。
 
 ### 3. Agent Hook 自定义扩展
 
@@ -162,7 +165,7 @@ Step 2: 精排（qwen3-rerank 语义重排序）
 
 - Agent 本身不感知检索逻辑，保持单一职责。
 - 检索上下文通过 `OverAllState` 与 `RunnableConfig.metadata` 在 Agent 生命周期内传递。
-- 同时支持工具调用模式（`RAGSearchTool` 作为 FunctionToolCallback 注册），让 Agent 在推理过程中按需主动检索。
+- `KnowledgeRetrieval` 提供授权文件、版本、片段及可用的页码。结构化解题默认一次生成答案、解析和步骤，主动复核时复用本次检索证据。
 
 详见 [RagAgentHook.java](backend/src/main/java/pkqb/config/RagAgentHook.java)。
 
@@ -182,29 +185,18 @@ QuestionExtractStrategy (接口)
 
 `QuestionExtractContext` 作为上下文持有所有策略实现，根据题目文本特征选择对应策略，新增题型只需新增 Strategy 实现类，无需修改现有逻辑。
 
-### 5. SM-2 间隔重复复习算法
+### 5. 错题间隔复习
 
-错题本实现了经典的 **SM-2（SuperMemo 2）记忆曲线算法**，科学安排复习计划：
+首次答错后第二天复习。首次易度为 2.5，复习答错后减 0.2，最低为 1.3。每次答对恢复 0.1，最高为 2.5。连续答对的前两次间隔为 1 天和 3 天，之后为上次间隔乘以易度并向上取整，最长 30 天。答错后间隔回到 1 天，连续次数归零，历史正确次数保留。
 
-**算法参数**：
-- `ease_factor`（易度因子 EF）：初始 2.5，最低 1.3，反映题目对用户的"难度"
-- `interval_days`（复习间隔）：下次复习距今天的天数
-- `mastery_level`（掌握程度）：0-3 四级
+| 等级 | 含义 | 连续答对次数 |
+|------|------|------------|
+| 0 | 未掌握 | 0 |
+| 1 | 初步掌握 | 1～2 |
+| 2 | 基本掌握 | 3～4 |
+| 3 | 完全掌握 | 5 次及以上，退出待复习列表 |
 
-**更新规则**：
-- 答对：`EF = EF + (0.1 - (5-q) * (0.08 + (5-q) * 0.02))`，间隔按 EF 递增
-- 答错：`EF = max(1.3, EF - 0.2)`，间隔重置为 1 天，掌握度归零
-
-**掌握度等级**：
-
-| 等级 | 标签 | 条件 |
-|------|------|------|
-| 0 | 未掌握 | 初始 / 答错重置 |
-| 1 | 初步掌握 | 答对 1-2 次 |
-| 2 | 基本掌握 | 答对 3-4 次 |
-| 3 | 完全掌握 | 答对 5+ 次且 EF ≥ 2.0 |
-
-详见 [WrongQuestionServiceImpl.java](backend/src/main/java/pkqb/service/impl/WrongQuestionServiceImpl.java)。
+提交复习结果时携带本次计划日期 `nextReviewDate`。重复提交或计划改变时返回业务码 409，页面会重新加载待复习列表。详见 [WrongQuestionServiceImpl.java](backend/src/main/java/pkqb/service/impl/WrongQuestionServiceImpl.java)。
 
 ### 6. SSE 统一实时通信方案
 
@@ -217,26 +209,26 @@ QuestionExtractStrategy (接口)
 
 **通知 SSE 实现**：
 - 端点 `GET /api/notification/subscribe`（`text/event-stream`），复用 JWT 拦截器认证（token 优先级：Header > URL 参数 > Cookie）
-- `CopyOnWriteArrayList<SseEmitter>` 支持同一用户多端连接，死连接自动清理
+- 订阅按账号和设备管理，推送前复核凭证版本、登录期限和单设备退出状态。
 - 服务端 25s 间隔心跳（注释行 `:ping`），防止 Nginx 等代理空闲超时断连
 - 响应头 `X-Accel-Buffering: no` 禁用反向代理缓冲，保证事件实时下发
 - 7 种通知类型：题目解析完成/失败、HTML 生成完成、知识库上传完成/失败、AI 解题完成、系统通知
-- 前端使用浏览器原生 `EventSource`，断线自动重连；token 失效（连接被拒）时用 localStorage 最新 token 手动重建
+- 前端 `EventSource` 通过同源 HttpOnly Cookie 认证，断线后补查最近 100 条通知，按通知主键合并刷新期间的实时消息。
 
-详见 [NotificationSseManager.java](backend/src/main/java/pkqb/config/NotificationSseManager.java)、[NotificationController.java](backend/src/main/java/pkqb/controller/NotificationController.java) 与 [useWebSocket.ts](frontend/src/composables/useWebSocket.ts)。
+详见 [NotificationSseManager.java](backend/src/main/java/pkqb/config/NotificationSseManager.java)、[NotificationController.java](backend/src/main/java/pkqb/controller/NotificationController.java) 与 [useNotifications.ts](frontend/src/composables/useNotifications.ts)。
 
 ### 7. 安全设计
 
 | 维度 | 方案 |
 |------|------|
-| **密码加密** | Argon2id（2025 年 PHC 冠军算法），抗 GPU/ASIC 破解 |
+| **密码保护** | Argon2id 哈希。自助改密和管理员重置都递增账号的 `auth_version` |
 | **API Key 保护** | 用户 API Key 加密存储（[ApiKeyEncryptor](backend/src/main/java/pkqb/util/ApiKeyEncryptor.java)），不明文落库 |
-| **认证** | JWT Token，拦截器统一校验（REST 与 SSE 订阅共用） |
+| **认证** | [LoginSessions](backend/src/main/java/pkqb/auth/LoginSessions.java) 统一校验 JWT、有效账号及凭证版本。旧凭证按版本零兼容 |
 | **审计日志** | `@AuditLog` 注解 + AOP 切面（[AuditLogAspect](backend/src/main/java/pkqb/aspect/AuditLogAspect.java)）记录关键操作 |
-| **接口限流** | [RateLimitService](backend/src/main/java/pkqb/service/RateLimitService.java) 基于 Redis 的滑动窗口限流 |
+| **调用额度** | 普通对话和知识库问答每日各 10 次，试卷和知识库上传每日各 5 次。结构化解题及主动复核按所用平台渠道分别占用对应的对话额度 |
 | **异常处理** | `@RestControllerAdvice` 全局异常处理 + `Result<T>` 统一响应封装 |
 | **软删除** | 试卷、题目采用 `deleted` 字段软删除，避免误删数据丢失 |
-| **管理端权限** | `AdminInterceptor` 拦截 `/api/admin/**`，校验 `role=1`；管理员登录独立接口，不与学生端 `/auth/login` 复用；用户表 `deleted` 字段逻辑删除（`@TableLogic`） |
+| **管理端权限** | 管理员通过独立接口登录。`AdminInterceptor` 从当前请求的数据库身份核验 `role=1`，降权后下一次请求即生效 |
 
 ### 8. 多模型渠道适配（工厂模式）
 
@@ -244,8 +236,9 @@ QuestionExtractStrategy (接口)
 
 - `DashScopeModelProvider`：阿里云百炼（qwen / deepseek 等），支持视觉模型与 multimodal-generation 端点；
 - `OpenAIModelProvider`：OpenAI 兼容接口，通过 `base-url` 接入 OpenAI、DeepSeek、Claude 兼容代理等；
-- 渠道由 `ModelChannel` 枚举定义，模型渠道存入 `models.model_channel`，用户渠道存入 `user.model_channel` 并做 Redis 缓存；
-- 新增渠道只需实现 `ModelProvider` 并注册为 Spring Bean，调用方无需改动。
+- 渠道由 `ModelChannel` 枚举定义，模型渠道存入 `models.model_channel`，用户渠道存入 `user.model_channel`。每个渠道的个人密钥密文保存在 `user_api_key`；
+- `DeepSeekModelProvider` 支持 DeepSeek 文本模型。
+- 个人配置改动先在事务外验证，再在短事务内校验 `model_config_version` 并写入。代理缓存同时依靠提交后失效事件和数据库版本检查。
 
 详见 [ModelProviderFactory.java](backend/src/main/java/pkqb/config/ModelProviderFactory.java)。
 
@@ -258,20 +251,24 @@ QuestionExtractStrategy (接口)
 | 表名 | 说明 | 关键字段 |
 |------|------|----------|
 | `class` | 班级表 | id, class_name |
-| `user` | 用户表 | id, username, password_hash, student_no, class_id, role（0普通/1管理员）, model_channel（模型渠道）, deleted（逻辑删除） |
-| `rubric` | 试卷表（软删除） | id, title, create_id, is_private, question_count |
+| `user` | 有效账号、角色与模型配置 | id, username, student_no, class_id, role, auth_version, model_config_version, deleted |
+| `user_api_key` | 分渠道的个人密钥密文 | user_id, channel, api_key |
+| `rubric` | 试卷表（软删除） | id, title, create_id, class_id, is_private, question_count, question_version |
 | `question` | 题目表（软删除） | id, rubric_id, question_type, options_json, answer, explanation |
 | `question_resource` | 题目资源表 | 题目配图、选项图片、答案图片等 |
-| `file` | 文件表 | id, user_id, minio_key（OSS 对象键，沿用原列名）, is_private |
+| `file` | 知识库原件及 HTML 导出 | user_id, rubric_id, source_version, minio_key, is_private, processing_status, export_active |
 | `models` | 用户模型配置表 | id, user_id, model_name, model_type, model_channel, multi_model, enable_thinking |
-| `wrong_question` | 错题本表 | SM-2 参数（ease_factor, interval_days, next_review_date, mastery_level） |
-| `notification` | 通知表 | id, user_id, type, is_read |
+| `wrong_question` | 错题快照及复习计划 | source_version, resource_snapshot_json, next_review_date, consecutive_correct, mastery_level |
+| `wrong_attempt` | 作答去重凭据 | user_id, attempt_id, request_digest |
+| `upload_admission` | 并发上传容量锁 | id |
+| `processing_task` | 持久化上传、租约与结果 | task_id, kind, request_id, status, attempt, lease_until, expire_time |
+| `notification` | 站内通知 | id, user_id, task_id, type, is_read |
 | `audit_log` | 审计日志表 | 操作记录 |
 
-增量迁移脚本位于 [backend/src/main/resources/db/migration/](backend/src/main/resources/db/migration/)：
+V4 新增 19 张表，覆盖成员审批与教师授权、试卷和题目版本、练习与复习、校对草稿、个人题库、班级作业、复测和统计。字段定义见 [V4](backend/src/main/resources/db/migration/V4__learning_workspace.sql)。
 
-- [V1__add_model_channel.sql](backend/src/main/resources/db/migration/V1__add_model_channel.sql) — 为 `models`、`user` 表补充渠道、多模态与思考模式字段
-- 全新环境先导入基础表结构，再按版本号顺序执行迁移脚本
+- 空库仅运行 [schema.sql](backend/src/main/resources/db/schema.sql)，共 33 张表。
+- 存量库先备份。按[升级说明](docs/修复与升级说明.md)补齐 [V2](backend/src/main/resources/db/migration/V2__repair_rubric_review_and_uploads.sql)，单独核对 [V3](backend/src/main/resources/db/migration/V3__durable_tasks_and_snapshots.sql) 的三项预检，解决冲突后完成 V3。已是 V3 的库只执行 [V4](backend/src/main/resources/db/migration/V4__learning_workspace.sql)。
 
 ---
 
@@ -282,20 +279,31 @@ PKQB/
 ├── backend/                          # 后端服务
 │   ├── src/main/java/pkqb/
 │   │   ├── PkqbApplication.java      # 启动类
-│   │   ├── controller/               # 控制器层（7 个 Controller）
-│   │   │   └── admin/               # 管理端控制器（AdminAuth/AdminUser/AdminClass）
+│   │   ├── auth/                     # 登录凭证、单设备退出
+│   │   ├── paper/                    # 试卷权限、题图和答案规则
+│   │   ├── practice/                 # 作答校验和快照
+│   │   ├── documents/                # 文件发布、导出、上传任务和解析
+│   │   ├── chat/                     # 流式会话、历史窗口和原子提交
+│   │   ├── ai/                       # 选模和解题
+│   │   ├── knowledge/                # 入库、检索、来源及重排
+│   │   ├── controller/               # HTTP 接口
+│   │   │   └── admin/               # 账号、班级与学习报告
+│   │   ├── classroom/                # 入班、教师授权与作业
+│   │   ├── practice/                 # 练习、题库、复习与复测
+│   │   ├── insights/                 # 学习和解题统计
 │   │   ├── service/                  # 业务服务层
 │   │   │   ├── impl/                 # 服务实现
 │   │   │   └── strategy/             # 策略模式（题型解析）
 │   │   ├── config/                   # 配置类（AI/模型渠道/SSE/Redis/OSS/Swagger）
-│   │   ├── tool/                     # AI 工具（RAGSearchTool/ImageViewTool）
+│   │   ├── tool/                     # AI 工具（ImageViewTool）
 │   │   ├── interceptor/              # 拦截器（JWT/Log/Admin 权限）
 │   │   ├── aspect/                   # AOP 切面（审计日志）
 │   │   ├── annotation/               # 自定义注解（@AuditLog）
 │   │   ├── mapper/                   # MyBatis-Plus Mapper
 │   │   ├── pojo/                     # 实体与 DTO
 │   │   │   ├── entity/               # 数据库实体
-│   │   │   └── dto/                  # 数据传输对象（含 admin 子包）
+│   │   │   ├── dto/                  # 接口数据结构
+│   │   │   └── vo/                   # 对外视图
 │   │   ├── enums/                    # 枚举（题型/模型类型/模型渠道等）
 │   │   ├── common/                   # 公共类（Result/常量）
 │   │   └── util/                     # 工具类（JWT/Argon2id/ApiKeyEncryptor）
@@ -307,21 +315,22 @@ PKQB/
 │
 ├── frontend/                         # 前端应用
 │   ├── src/
-│   │   ├── views/                    # 页面（12 个视图）
+│   │   ├── views/                    # 学生端页面
 │   │   │   ├── Home.vue              # 主页
 │   │   │   ├── Login.vue / Register.vue
-│   │   │   ├── MyFiles.vue           # 我的文件/做题
-│   │   │   ├── ClassFiles.vue        # 班级文件
+│   │   │   ├── Today.vue             # 今日学习
+│   │   │   ├── StudyRoom.vue         # 续做与小结
+│   │   │   ├── RetestRoom.vue        # 同类题复测
+│   │   │   ├── Teaching.vue          # 作业与汇总
+│   │   │   ├── Library.vue           # 个人、班级、题库与校对草稿
 │   │   │   ├── RubricUpload.vue      # 试卷上传
 │   │   │   ├── AIChat.vue            # AI 对话
 │   │   │   ├── RAGChat.vue           # RAG 知识库问答
 │   │   │   ├── KBUpload.vue          # 知识库上传
 │   │   │   ├── WrongQuestionBook.vue # 错题本
-│   │   │   ├── History.vue           # 聊天历史
-│   │   │   ├── Settings.vue          # 设置
-│   │   │   └── Upload.vue            # 文件上传
-│   │   ├── components/               # 通用组件
-│   │   ├── composables/              # 组合式函数（useWebSocket/useToast 等）
+│   │   │   └── Settings.vue          # 个人资料与模型设置
+│   │   ├── components/               # ExamPlayer、ChatWorkspace、设置与上传组件
+│   │   ├── composables/              # 会话、练习、上传及通知状态
 │   │   ├── stores/                   # Pinia 状态
 │   │   ├── api/                      # Axios 封装与接口定义
 │   │   ├── router/                   # 路由配置
@@ -330,7 +339,7 @@ PKQB/
 │
 ├── admin-frontend/                   # 管理端应用（独立项目）
 │   └── src/
-│       ├── views/                    # 页面（Login/AdminUsers/AdminClasses/Layout）
+│       ├── views/                    # 登录、账号、班级、审批与统计
 │       ├── components/               # 通用组件（ToastContainer）
 │       ├── composables/              # 组合式函数（useToast）
 │       ├── stores/                   # Pinia 状态（auth 管理员登录态）
@@ -338,7 +347,10 @@ PKQB/
 │       ├── router/                   # 路由配置（含登录守卫）
 │       └── types/                    # TypeScript 类型
 │
-└── docs/                             # 设计图（仅以下两张图随仓库提交）
+└── docs/                             # 架构、回归与升级说明
+    ├── 学习工作台.md
+    ├── 架构与回归.md
+    ├── 修复与升级说明.md
     ├── 系统功能模块结构图.png
     └── 系统用例图.png
 ```
@@ -374,11 +386,11 @@ docker run -d --name redis -p 6379:6379 redis:8.0
 # 创建数据库
 mysql -u root -p -e "CREATE DATABASE IF NOT EXISTS pkqb DEFAULT CHARSET utf8mb4"
 
-# 导入基础表结构后，按版本号顺序执行增量迁移
-mysql -u root -p pkqb < backend/src/main/resources/db/migration/V1__add_model_channel.sql
+# 仅用于空库
+mysql -u root -p pkqb < backend/src/main/resources/db/schema.sql
 ```
 
-> 全新环境需先导入项目的基础表结构，再执行 `db/migration/` 下的迁移脚本。
+> 存量库按[升级说明](docs/修复与升级说明.md)迁移至 V4。空库没有默认账号或班级。可先注册个人账号，由授权人员核实身份后将首位管理员设为 `role=1`，再根据需要创建班级。
 
 ### 3. 启动后端
 
@@ -386,7 +398,7 @@ mysql -u root -p pkqb < backend/src/main/resources/db/migration/V1__add_model_ch
 cd backend
 # 编辑 src/main/resources/application.yml，填入 MySQL/Redis/阿里云 OSS/DashScope 等配置；
 # 使用 OpenAI 兼容渠道时，另需配置 pkqb.ai.openai.base-url 与 PKQB_AI_OPENAI_KEY
-./mvnw spring-boot:run
+mvn spring-boot:run
 ```
 
 后端运行在 http://localhost:5555 ，API 文档位于 http://localhost:5555/swagger-ui.html
@@ -409,13 +421,23 @@ npm install
 npm run dev
 ```
 
-管理端前端运行在 http://localhost:3001 ，默认管理员账号见 `application.yml` 初始化数据或使用已存在的 role=1 账号登录。
+管理端前端运行在 http://localhost:3001 ，请使用已有的 `role=1` 账号登录。
 
 ---
 
 ## API 接口概览
 
-系统提供 RESTful API，共 8 大模块 40+ 接口，完整文档可通过 Swagger UI 查看。
+以下列出主要 REST 接口。完整参数见 Swagger UI，[学习工作台指南](docs/学习工作台.md)说明作答、复测与报告口径。
+
+| 端点 | 方法 | 用途 |
+|---|---|---|
+| `/api/learning/today` | GET | 续做、复习、作业与推荐 |
+| `/api/practice/sessions` | POST | 新建或继续练习 |
+| `/api/learning/drafts` | GET/POST | 读取或保存本人校对草稿 |
+| `/api/learning/bank` | GET/POST | 私人题库 |
+| `/api/learning/retests/visit` | POST | 查看复测窗口并记录回访 |
+| `/api/membership/applications` | POST | 申请入班 |
+| `/api/teaching/assignments` | GET/POST | 教师查看和发布作业 |
 
 ### 认证
 
@@ -429,36 +451,37 @@ npm run dev
 
 | 端点 | 方法 | 描述 |
 |------|------|------|
-| `/api/user/info` | GET | 获取用户信息 |
 | `/api/user/username` | PUT | 修改用户名 |
 | `/api/user/password` | PUT | 修改密码 |
-| `/api/user/avatar` | POST/PUT | 上传/更新头像 |
+| `/api/user/avatar/upload-path` | GET | 获取头像上传路径 |
+| `/api/user/avatar` | PUT | 更新头像 |
 
 ### API Key 与模型管理
 
 | 端点 | 方法 | 描述 |
 |------|------|------|
-| `/api/apikey` | POST/DELETE | 设置/删除 API Key |
+| `/api/apikey` | POST/DELETE | 保存时指定 `channel`，单渠道删除传入 `channel`，全部删除须明确传入 `all=true` |
 | `/api/apikey/status` | GET | 获取 API Key 状态 |
-| `/api/apikey/model` | POST/DELETE | 添加/删除模型（添加时可通过 `modelChannel` 指定渠道：`dashscope` / `openai`） |
+| `/api/apikey/model` | POST/PUT/DELETE | 添加、修改或删除指定渠道的模型 |
 | `/api/apikey/model/main` | PUT | 设置主模型 |
-| `/api/apikey/models` | GET | 获取模型列表 |
 
-> 模型渠道由 `ModelChannel` 定义，当前已实现 `dashscope`（阿里云百炼）与 `openai`（OpenAI 兼容接口）两个 Provider，其余渠道枚举保留扩展位。
+> 已实现 `dashscope`、`openai` 和 `deepseek`。以 `/api/apikey/status` 返回的 `channels` 和 `vision` 为准。
 
 ### 题库
 
 | 端点 | 方法 | 描述 |
 |------|------|------|
-| `/api/rubric/add-rubric` | POST | 创建试卷 |
+| `/api/rubric/share-class` | GET | 获取本人当前可共享的班级 |
+| `/api/rubric/add-rubric` | POST | 创建试卷，公开时校验班级编号 |
 | `/api/rubric/my` | GET | 我的试卷 |
 | `/api/rubric/public` | GET | 公开试卷 |
 | `/api/rubric/{id}/questions` | GET | 获取题目 |
+| `/api/rubric/{id}/questions/snapshot` | GET | 读取题目和版本 |
+| `/api/rubric/{id}/questions/append` | POST | 追加题目，每次最多新增 100 道 |
 | `/api/rubric/update` | PUT | 修改试卷 |
 | `/api/rubric/{id}` | DELETE | 删除试卷 |
 | `/api/rubric/batch` | DELETE | 批量删除试卷 |
-| `/api/rubric/question/update` | PUT | 修改题目 |
-| `/api/rubric/{id}/questions/batch` | POST | 批量保存题目 |
+| `/api/rubric/{id}/questions/batch` | POST | 批量保存时带上 `version` 及已有题目 ID |
 | `/api/rubric/generate-html` | POST | 生成试卷 HTML |
 | `/api/rubric/upload-image` | POST | 上传题目图片 |
 
@@ -466,7 +489,6 @@ npm run dev
 
 | 端点 | 方法 | 描述 |
 |------|------|------|
-| `/api/files/upload` | POST | 文件上传 |
 | `/api/files/my` | GET | 我的文件列表 |
 | `/api/files/class/public` | GET | 班级公开文件 |
 | `/api/files/download/{id}` | GET | 下载文件 |
@@ -481,22 +503,29 @@ npm run dev
 | `/api/ai/rag-query` | POST | RAG 知识库问答（SSE 流式） |
 | `/api/ai/add-documentsFile` | POST | 上传文档到知识库 |
 | `/api/ai/handle-rubricFile` | POST | AI 解析试卷文件（含图片识别） |
-| `/api/ai/ai-solve` | POST | AI 解题 |
+| `/api/ai/kb-upload-task/{taskId}` | GET | 查询知识库上传状态 |
+| `/api/ai/rubric-parse-task/{taskId}` | GET | 查询试卷解析状态 |
+| `/api/ai/tasks/recent` | GET | 按 `kind=PAPER` 或 `KNOWLEDGE` 获取近期任务 |
+| `/api/ai/handle-rubricFile-local` | POST | 本地提取试题 |
+| `/api/ai/solutions` | POST | 结构化解题，返回答案、解析及步骤数组 |
+| `/api/ai/ai-solve` | POST | 兼容旧版字符串解答 |
+| `/api/ai/history/page` | GET | 使用 `before` 和 `anchor` 向前翻页 |
 | `/api/ai/get-historyList` | GET | 获取聊天历史列表 |
 | `/api/ai/get-history-by-sessionId` | GET | 获取指定会话聊天记录 |
 | `/api/ai/delete-history` | DELETE | 删除聊天会话 |
+| `/api/ai/delete-messages` | DELETE | 按位置和消息 ID 删除 |
 | `/api/ai/usage` | GET | AI 用量统计 |
 
-> 长试卷解析：单文件上限 50MB，单次解析最多 300 页 / 200 个文本分块（见 `pkqb.ai.parse` 配置），超出时提示拆分上传。
+> 默认限制为单文件 50 MB、PDF 300 页、正文 200 万字符、试卷文本解析 200 段。终态任务结果可查 2 小时。主动保存的私人校对草稿独立保留，可另选留存最多 20 MiB 的校对原件 30 天。
 
 ### 错题本
 
 | 端点 | 方法 | 描述 |
 |------|------|------|
-| `/api/wrong-question` | POST | 添加错题（重复错题自动累加） |
-| `/api/wrong-question/list` | GET | 获取错题列表（按试卷分组） |
+| `/api/wrong-question` | POST | 按 `version` 校验题目，使用 `attemptId` 去重 |
+| `/api/wrong-question/list` | GET | 筛选错题，可按试卷、反复答错或已暂停过滤 |
 | `/api/wrong-question/today-review` | GET | 获取今日待复习错题 |
-| `/api/wrong-question/review` | POST | 提交复习结果（更新 SM-2 参数） |
+| `/api/wrong-question/review` | POST | 提交复习结果（提交计划日期并更新间隔） |
 | `/api/wrong-question/stats` | GET | 获取错题统计 |
 | `/api/wrong-question/{id}` | DELETE | 删除错题 |
 
@@ -505,8 +534,8 @@ npm run dev
 | 端点 | 方法 | 描述 |
 |------|------|------|
 | `/api/notification/subscribe` | GET | SSE 订阅通知（实时推送） |
-| `/api/notification/list` | GET | 获取通知列表 |
-| `/api/notification/unread-count` | GET | 获取未读通知数 |
+| `/api/notification/list` | GET | 获取通知列表，客户端根据 `isRead` 汇总未读数 |
+| `/api/notification/clear` | POST | 清空本人的通知 |
 | `/api/notification/read/{id}` | PUT | 标记通知已读 |
 | `/api/notification/read-all` | PUT | 全部标记已读 |
 | `/api/notification/{id}` | DELETE | 删除通知 |
@@ -515,7 +544,10 @@ npm run dev
 
 | 端点 | 方法 | 描述 |
 |------|------|------|
-| `/api/admin/auth/login` | POST | 管理员登录（独立接口，不复用 `/auth/login`） |
+| `/api/admin/auth/login`、`/api/admin/auth/logout` | POST | 独立登录或撤销本次管理端凭证 |
+| `/api/admin/membership/applications` | GET | 查看待审批成员 |
+| `/api/admin/membership/teachers` | GET/PUT | 查看、授予或收回班级教师权限 |
+| `/api/admin/learning/overview` | GET | 近 7、30 或 90 天的学习成效汇总 |
 | `/api/admin/user/page` | GET | 账号分页查询（支持关键字/班级/角色筛选） |
 | `/api/admin/user` | POST | 新增账号（含初始密码） |
 | `/api/admin/user/{id}` | PUT | 修改账号（用户名/学号/班级/角色） |
@@ -532,7 +564,7 @@ npm run dev
 
 ```bash
 # 终端 1: 启动后端
-cd backend && ./mvnw spring-boot:run
+cd backend && mvn spring-boot:run
 
 # 终端 2: 启动学生端前端
 cd frontend && npm run dev
@@ -546,32 +578,28 @@ cd admin-frontend && npm run dev
 1. **构建前端**：
 
 ```bash
-# 学生端
-cd frontend && npm run build
-
-# 管理端
-cd ../admin-frontend && npm run build
+# 仓库根目录执行。管理端使用独立域名根路径时省略 --base=/admin/
+npm --prefix frontend run build
+npm --prefix admin-frontend run build -- --base=/admin/
 ```
 
-2. **部署前端**：将 `frontend/dist/` 与 `admin-frontend/dist/` 分别部署到 Nginx，配置反向代理：
+2. 将 `frontend/dist/` 的内容部署到 `/srv/pkqb/www/`，将 `admin-frontend/dist/` 的内容放在其 `admin/` 子目录。两端共用 `/api/`。以下示例假设 TLS 在上游终止。
 
 ```nginx
 server {
     listen 80;
     server_name your-domain.com;
 
-    # 试卷 PDF 最大 50MB，需与后端 multipart 限制保持一致
-    client_max_body_size 50m;
+    # 单文件最大 50 MB。完整 multipart 请求另留 2 MB。
+    client_max_body_size 52m;
 
-    # 管理端静态资源（独立路径，避免与学生端冲突）
+    root /srv/pkqb/www;
+    location = /admin { return 301 /admin/; }
     location /admin/ {
-        alias /path/to/admin-frontend/dist/;
         try_files $uri $uri/ /admin/index.html;
     }
 
-    # 学生端静态资源
     location / {
-        root /path/to/frontend/dist;
         try_files $uri $uri/ /index.html;
     }
 
@@ -593,14 +621,14 @@ server {
 
 ```bash
 cd backend
-./mvnw clean package -DskipTests
+mvn clean package -DskipTests
 java -jar target/pkqb-0.0.1-SNAPSHOT.jar
 ```
 
 ### 部署注意事项
 
-1. **数据库迁移**：首次部署先导入基础表结构，再按版本号顺序执行 `backend/src/main/resources/db/migration/` 下的脚本。
+1. 空库运行 `db/schema.sql`。已有数据按[升级说明](docs/修复与升级说明.md)迁移至 V4，核对有效账号、导出件和 19 张新增表。
 2. **SSE 代理配置**：Nginx 反代 API 时需 `proxy_buffering off` 并延长 `proxy_read_timeout`（见上方配置），否则通知事件流会被缓冲导致延迟或断连。
 3. **HTTPS 环境**：SSE 基于普通 HTTP，自动适配 `https://`，无需额外配置。
 4. **模型与 OSS 凭证**：默认渠道为阿里云百炼，需配置 `Spring_ai_alibaba`；使用 OpenAI 兼容渠道时配置 `PKQB_AI_OPENAI_KEY` 与 `pkqb.ai.openai.base-url`；对象存储需配置 `AccessKey_ID`、`AccessKey_Secret` 与 bucket 名称。
-5. **上传大小**：后端已放宽到 50MB，Nginx 需同步设置 `client_max_body_size 50m;`，否则大文件会被 413 拦截。
+5. **上传大小**　文件上限 50 MB，请求上限 52 MB，额外空间用于 multipart 字段和边界。反向代理同步配置 `client_max_body_size 52m`。

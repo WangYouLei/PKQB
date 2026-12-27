@@ -1,6 +1,6 @@
-# PKQB · AI Question Bank Generation System
+# PKQB · Personal Question Bank and Study Workspace
 
-> An AI-driven question bank management and smart learning platform built on **Spring AI Alibaba ReactAgent**, combining RAG knowledge-base Q&A, AI-generated questions, and SM-2 spaced repetition. It gives students a closed learning loop: generate questions → practice → review mistakes → ask for help.
+> Import a paper, pick up where you left off on another device, and revisit a difficult topic with an unseen question a few days later. See the [workflow and acceptance guide](docs/学习工作台.md) and [database upgrade instructions](docs/修复与升级说明.md) in Chinese.
 
 > Language: [中文](README.md) | English
 
@@ -23,11 +23,11 @@
 
 ## Overview
 
-PKQB (AI Question Bank Generation System) is a front-end/back-end separated AI education application that solves three problems:
+Register with a student number or personal identifier. Joining a class is optional. The student app has three primary destinations.
 
-1. **AI question generation**: upload Word/PDF exam papers or enter knowledge points, and the AI extracts six question types (single choice / multiple choice / fill-in-the-blank / true-false / calculation / short answer) together with answers, explanations, and calculation steps.
-2. **RAG knowledge-base Q&A**: students upload study materials to build private or class-level knowledge bases, and answer questions through two-stage retrieval (vector coarse ranking + qwen3-rerank fine ranking).
-3. **Spaced repetition for mistakes**: based on the SM-2 memory algorithm, wrong answers are collected automatically and scheduled for scientific review.
+1. **Today** shows unfinished practice, assignments, scheduled reviews and delayed retests. New users can try a three-question sample.
+2. **Mistakes** separates incorrect answers, pending checks and paused reviews. Students can revisit a specific paper revision, hints, private notes and review history.
+3. **Library** contains personal and class material, saved questions and proofreading drafts. Import a Word document or PDF for practice, knowledge retrieval or both. New material is private by default.
 
 The system uses **Spring Boot 3.2 + Vue 3**, integrates the **Spring AI Alibaba 1.1.2** ReactAgent multi-agent framework, and delivers AI streaming output and real-time notifications over SSE (Server-Sent Events).
 
@@ -37,18 +37,19 @@ The system uses **Spring Boot 3.2 + Vue 3**, integrates the **Spring AI Alibaba 
 
 | Module | Description |
 |--------|-------------|
-| **Authentication** | Register / login / logout, JWT authentication, Argon2id password hashing |
+| **Authentication** | Registration, login, per-device logout, Argon2id password hashing and session revocation on password changes |
 | **Model Management** | User-supplied API keys (encrypted at rest), multiple channels such as Alibaba Cloud Bailian (DashScope) and OpenAI-compatible APIs, with main / auxiliary / vision models |
 | **File Management** | Word/PDF parsing, image recognition, Alibaba Cloud OSS object storage, class file sharing, 50MB per-file limit |
-| **Question Bank** | Paper CRUD, batch management, six question types, AI generation, HTML paper export |
+| **Practice** | Versioned progress, server grading, numeric equivalence, per-blank comparison, self-assessment and corrected answer keys |
+| **Question bank** | Six question types, private collections and composition, source comparison, region recognition, editing and HTML export |
 | **AI Chat** | ReactAgent multi-agent chat + RAG knowledge-base Q&A, SSE streaming |
-| **AI Solving** | Take a photo or upload a question; the AI recognizes it and returns answer plus explanation |
-| **Wrong Questions** | Automatic collection, SM-2 spaced repetition, four-level mastery statistics |
+| **AI tutoring** | Structured answers, optional second checks, versioned citations, in-question help and private variant drafts |
+| **Mistakes** | Personal error notes, spaced review, revision history and unseen retests on days 3–7 for three probability topics |
 | **Notifications** | SSE real-time push, seven notification types, message center |
-| **Class Management** | Class creation, file sharing, public question banks |
+| **Classes** | Membership approval, teacher grants per class, roster-based assignments and reports |
 | **History** | Chat history persistence, deletion, regenerate, usage statistics |
 | **Audit Logging** | AOP aspect records critical operations, API rate limiting |
-| **Admin Console** | Standalone admin frontend, dedicated admin login, account management (paging / create / edit / logical delete / reset password), class management (CRUD) |
+| **Admin console** | Separate sign-in and logout, account and class management, approval, teacher grants and aggregate learning reports |
 
 ![System use case diagram](docs/系统用例图.png)
 
@@ -63,9 +64,11 @@ The system is layered:
 - **Client layer**: browser / mobile
 - **Frontend layer**: student app built with Vue 3 + TypeScript + Vite + Pinia + Axios; a separate admin project `admin-frontend` on port 3001
 - **Gateway layer**: Nginx reverse proxy + static hosting
-- **Backend layer**: Spring Boot 3.2 (port 5555) with Auth / File / AI / Rubric / Wrong / Notification / User modules plus an admin module
+- **Backend**　Spring Boot 3.2 with modules for accounts, papers, practice, documents, chat and retrieval. Workers in the same application claim document jobs.
 - **AI capability layer**: Spring AI Alibaba / DashScope / OpenAI-compatible APIs / ReactAgent / RAG
-- **Storage layer**: MySQL 8.0 (business data) + Redis (cache / vector store / conversation memory) + Alibaba Cloud OSS (object storage)
+- **Storage**　MySQL 8 holds application records and durable jobs. Redis holds messages, quotas, caches and vector indexes. Alibaba Cloud OSS stores files.
+
+See the [module and regression guide](docs/架构与回归.md) and [upgrade instructions](docs/修复与升级说明.md) in Chinese.
 
 ### Functional Module Structure
 
@@ -81,15 +84,15 @@ The system is layered:
 |----------|------------|---------|---------|
 | **Core framework** | Spring Boot | 3.2.5 | Web framework, auto-configuration |
 | **AI framework** | Spring AI Alibaba | 1.1.2.0 | ReactAgent multi-agent, unified access to DashScope and OpenAI-compatible channels |
-| **AI tooling** | Spring AI | 1.1.2 | Vector Store, Tika/PDF Document Reader, Advisors, OpenAI Starter |
+| **AI tooling** | Spring AI | 1.1.2 | Chat, structured output, vector retrieval and text splitting |
 | **ORM** | MyBatis-Plus | 3.5.5 | Persistence, pagination, code generation |
 | **Database** | MySQL | 8.0+ | Business data |
 | **Cache / vector store** | Redis | 8.0+ | Cache, Redis Vector Store, ReactAgent conversation memory |
 | **Redis client** | Jedis / Redisson | 5.2.0 / 3.27.2 | Connection pool, distributed locks (RedisSaver) |
 | **Object storage** | Alibaba Cloud OSS | SDK 3.18.1 | Files, paper HTML, avatars |
-| **Document parsing** | Apache POI / PDFBox | 5.4.0 / 3.0.7 | Word / PDF parsing |
+| **Document processing** | Apache Tika / PDFBox / POI | 3.2.3 / 3.0.7 / 5.4.0 | Bounded text extraction, PDF pages and Office documents |
 | **Auth** | JJWT | 0.12.5 | JWT generation and validation |
-| **Password hashing** | Argon2 (argon2-jvm) | 2.11 | PHC-winning password hash |
+| **Password hashing** | Argon2id | argon2-jvm 2.11 | Login verification |
 | **Real-time** | SseEmitter (Spring MVC) | - | Notification push (Server-Sent Events) |
 | **API docs** | springdoc-openapi | 2.5.0 | OpenAPI 3.0 documentation |
 | **AOP** | spring-boot-starter-aop | - | Audit log aspect |
@@ -126,7 +129,7 @@ Three focused agents are managed as Spring beans and routed by scenario:
 **Key design points**:
 - **SummarizationHook**: compresses long conversations once the context exceeds 4000 tokens, keeping the latest 20 messages to avoid token overflow while preserving short-term memory.
 - **ModelCallLimitHook**: caps tool calls per turn at 3 to prevent infinite loops.
-- **MemorySaver**: persists conversation state, enabling multi-turn restoration by sessionId.
+- **Chat history**　Redis stores committed turns in pages of 40 messages. The model receives up to 20 complete earlier turns within 32,000 UTF-16 code units. Regeneration stops at the original question. Temporary checkpoints are released when the request ends.
 
 See [ReactAgentConfig.java](backend/src/main/java/pkqb/config/ReactAgentConfig.java).
 
@@ -154,7 +157,7 @@ Inject into agent context → generate answer
 - Coarse ranking uses Spring AI's `VectorStore.similaritySearch()` backed by the Redis vector index.
 - Fine ranking calls Alibaba Bailian's `qwen3-rerank` model through the custom [DashScopeRerankService](backend/src/main/java/pkqb/service/DashScopeRerankService.java).
 - Graceful degradation: if rerank fails, the top-N items from coarse ranking are returned in their original order.
-- **Data isolation**: `RAGSearchTool` filter expressions enforce permission boundaries between private and class-public knowledge bases.
+- **Visibility checks** filter by user and class, then verify current file status, owner and access before reranking published documents.
 
 ### 3. Custom Agent Hook Extension
 
@@ -162,7 +165,7 @@ Inject into agent context → generate answer
 
 - The agent itself knows nothing about retrieval, preserving single responsibility.
 - Retrieval context travels through `OverAllState` and `RunnableConfig.metadata` during the agent lifecycle.
-- The same capability is also exposed as a tool (`RAGSearchTool` registered as `FunctionToolCallback`) so the agent can retrieve on demand.
+- `KnowledgeRetrieval` returns authorized sources, file revisions, chunks and optional page numbers. Structured solving produces an answer, explanation and steps in one pass. An optional second review reuses the same evidence.
 
 See [RagAgentHook.java](backend/src/main/java/pkqb/config/RagAgentHook.java).
 
@@ -182,29 +185,18 @@ QuestionExtractStrategy (interface)
 
 `QuestionExtractContext` holds all strategies and picks one based on text features. Adding a new question type only requires a new strategy implementation.
 
-### 5. SM-2 Spaced Repetition Algorithm
+### 5. Spaced repetition
 
-The wrong-question book implements the classic **SM-2 (SuperMemo 2)** algorithm:
+The first review is due the day after a mistake. Ease starts at 2.5, falls by 0.2 on a mistake and recovers by 0.1 on a correct review. Its range is 1.3 to 2.5. The first two successful reviews use intervals of one and three days. Later intervals multiply the previous interval by ease and round up, with a 30-day cap. A mistake resets the streak and interval but preserves the cumulative correct count.
 
-**Parameters**:
-- `ease_factor` (EF): starts at 2.5, floor 1.3, reflects how hard the item is for the user
-- `interval_days`: days until the next review
-- `mastery_level`: 0-3
+| Level | Meaning | Consecutive correct reviews |
+|-------|---------|-----------------------------|
+| 0 | New | 0 |
+| 1 | Learning | 1–2 |
+| 2 | Familiar | 3–4 |
+| 3 | Mastered | 5 or more, excluded from the due list |
 
-**Update rules**:
-- Correct: `EF = EF + (0.1 - (5-q) * (0.08 + (5-q) * 0.02))`, interval grows with EF
-- Wrong: `EF = max(1.3, EF - 0.2)`, interval resets to 1 day, mastery resets to zero
-
-**Mastery levels**:
-
-| Level | Label | Condition |
-|-------|-------|-----------|
-| 0 | Not mastered | initial / reset after a wrong answer |
-| 1 | Preliminary | 1-2 correct answers |
-| 2 | Basically mastered | 3-4 correct answers |
-| 3 | Fully mastered | 5+ correct answers and EF ≥ 2.0 |
-
-See [WrongQuestionServiceImpl.java](backend/src/main/java/pkqb/service/impl/WrongQuestionServiceImpl.java).
+Send the scheduled date in `nextReviewDate`. A duplicate or stale review returns business code 409. The UI then reloads the due list. See [WrongQuestionServiceImpl.java](backend/src/main/java/pkqb/service/impl/WrongQuestionServiceImpl.java).
 
 ### 6. Unified SSE Real-Time Communication
 
@@ -217,26 +209,26 @@ Each real-time scenario uses the mechanism that fits it best:
 
 **Notification SSE details**:
 - Endpoint `GET /api/notification/subscribe` (`text/event-stream`) reuses JWT interceptor auth (token priority: header > URL param > cookie)
-- `CopyOnWriteArrayList<SseEmitter>` supports multiple connections per user; dead connections are cleaned up
+- Each subscription belongs to one device. Before delivery, the server checks the account, password version, expiry and logout status.
 - 25s heartbeat comments (`:ping`) prevent idle timeouts on Nginx and other proxies
 - `X-Accel-Buffering: no` disables proxy buffering so events are delivered immediately
 - Seven notification types: paper parsing success/failure, HTML generation complete, KB upload success/failure, AI solving complete, system messages
-- The frontend uses native `EventSource` with automatic reconnection; when the token expires, it rebuilds the connection manually with the latest token from localStorage
+- The browser uses the same-origin HttpOnly cookie for `EventSource`. On reconnect, the latest 100 notifications are merged with live updates by ID.
 
-See [NotificationSseManager.java](backend/src/main/java/pkqb/config/NotificationSseManager.java), [NotificationController.java](backend/src/main/java/pkqb/controller/NotificationController.java) and [useWebSocket.ts](frontend/src/composables/useWebSocket.ts).
+See [NotificationSseManager.java](backend/src/main/java/pkqb/config/NotificationSseManager.java), [NotificationController.java](backend/src/main/java/pkqb/controller/NotificationController.java) and [useNotifications.ts](frontend/src/composables/useNotifications.ts).
 
 ### 7. Security Design
 
 | Area | Approach |
 |------|----------|
-| **Password hashing** | Argon2id (2025 PHC winner), resistant to GPU/ASIC cracking |
+| **Passwords** | Argon2id hashes. Password changes and admin resets increment `auth_version`. |
 | **API key protection** | User API keys encrypted via [ApiKeyEncryptor](backend/src/main/java/pkqb/util/ApiKeyEncryptor.java), never stored in plaintext |
-| **Authentication** | JWT validated uniformly by an interceptor (shared by REST and SSE subscriptions) |
+| **Authentication** | [LoginSessions](backend/src/main/java/pkqb/auth/LoginSessions.java) checks JWTs against the active account and session version. Legacy tokens use version zero. |
 | **Audit log** | `@AuditLog` annotation + AOP aspect ([AuditLogAspect](backend/src/main/java/pkqb/aspect/AuditLogAspect.java)) |
-| **Rate limiting** | Redis sliding-window limiter in [RateLimitService](backend/src/main/java/pkqb/service/RateLimitService.java) |
+| **Daily quotas** | Platform chat and knowledge chat allow 10 uses each. Paper and knowledge uploads allow 5 each. Structured solving and optional verification each check the applicable platform chat quota. |
 | **Exception handling** | `@RestControllerAdvice` plus the `Result<T>` response envelope |
 | **Soft delete** | Papers and questions use a `deleted` flag to avoid accidental data loss |
-| **Admin authorization** | `AdminInterceptor` guards `/api/admin/**` and checks `role=1`; admins log in through a dedicated endpoint; `user.deleted` uses logical deletion (`@TableLogic`) |
+| **Admin authorization** | Admins sign in at a separate endpoint. The interceptor checks the current database role on each request, so demotion takes effect on the next request. |
 
 ### 8. Multi-Channel Model Adapter (Factory Pattern)
 
@@ -246,7 +238,7 @@ See [NotificationSseManager.java](backend/src/main/java/pkqb/config/Notification
 - `OpenAIModelProvider`: OpenAI-compatible APIs via `base-url`, covering OpenAI, DeepSeek, and Claude-compatible proxies;
 - Channels are defined by the `ModelChannel` enum; the model channel is stored in `models.model_channel`, while the user channel lives in `user.model_channel` and is cached in Redis;
 - Adding a channel only requires implementing `ModelProvider` and registering it as a Spring bean; callers stay unchanged.
-
+- Personal model validation runs before the write transaction. The write checks `model_config_version`. Agents are invalidated after commit and checked against the database version.
 See [ModelProviderFactory.java](backend/src/main/java/pkqb/config/ModelProviderFactory.java).
 
 ---
@@ -258,20 +250,24 @@ See [ModelProviderFactory.java](backend/src/main/java/pkqb/config/ModelProviderF
 | Table | Description | Key columns |
 |-------|-------------|-------------|
 | `class` | Classes | id, class_name |
-| `user` | Users | id, username, password_hash, student_no, class_id, role (0 user / 1 admin), model_channel, deleted |
-| `rubric` | Papers (soft delete) | id, title, create_id, is_private, question_count |
+| `user` | Active accounts, roles and configuration | id, username, student_no, class_id, role, auth_version, model_config_version, deleted |
+| `user_api_key` | Encrypted per-channel API keys | user_id, channel, api_key |
+| `rubric` | Papers (soft delete) | id, title, create_id, class_id, is_private, question_count, question_version |
 | `question` | Questions (soft delete) | id, rubric_id, question_type, options_json, answer, explanation |
 | `question_resource` | Question assets | images for questions, options, and answers |
-| `file` | Files | id, user_id, minio_key (OSS object key, legacy column name), is_private |
+| `file` | Knowledge originals and HTML exports | user_id, rubric_id, source_version, minio_key, is_private, processing_status, export_active |
 | `models` | Per-user model config | id, user_id, model_name, model_type, model_channel, multi_model, enable_thinking |
-| `wrong_question` | Wrong questions | SM-2 parameters (ease_factor, interval_days, next_review_date, mastery_level) |
-| `notification` | Notifications | id, user_id, type, is_read |
+| `wrong_question` | Practice snapshots and review schedules | source_version, resource_snapshot_json, next_review_date, consecutive_correct, mastery_level |
+| `wrong_attempt` | Answer submission receipts | user_id, attempt_id, request_digest |
+| `upload_admission` | Upload admission lock | id |
+| `processing_task` | Durable jobs, leases and drafts | task_id, kind, request_id, status, attempt, lease_until, expire_time |
+| `notification` | Notifications | id, user_id, task_id, type, is_read |
 | `audit_log` | Audit log | operation records |
 
-Incremental migrations live in [backend/src/main/resources/db/migration/](backend/src/main/resources/db/migration/):
+[V4](backend/src/main/resources/db/migration/V4__learning_workspace.sql) adds 19 tables for membership, teacher roles, revisions, practice, review, drafts, collections, assignments, retests and reporting.
 
-- [V1__add_model_channel.sql](backend/src/main/resources/db/migration/V1__add_model_channel.sql) — adds channel, multimodal, and thinking-mode columns to `models` and `user`
-- For a fresh environment, import the base schema first, then apply migrations in version order
+- For an empty database, run only [schema.sql](backend/src/main/resources/db/schema.sql). It creates all 33 tables.
+- Back up existing data. Follow the [upgrade guide](docs/修复与升级说明.md), apply [V2](backend/src/main/resources/db/migration/V2__repair_rubric_review_and_uploads.sql) if needed, and resolve all three [V3](backend/src/main/resources/db/migration/V3__durable_tasks_and_snapshots.sql) preflight checks before finishing V3. Databases already at V3 need only [V4](backend/src/main/resources/db/migration/V4__learning_workspace.sql).
 
 ---
 
@@ -282,20 +278,31 @@ PKQB/
 ├── backend/                          # Backend service
 │   ├── src/main/java/pkqb/
 │   │   ├── PkqbApplication.java      # Entry point
-│   │   ├── controller/               # Controllers (7)
-│   │   │   └── admin/                # Admin controllers (AdminAuth/AdminUser/AdminClass)
+│   │   ├── auth/                     # Sessions and device logout
+│   │   ├── paper/                    # Paper access, images and answer rules
+│   │   ├── practice/                 # Submissions and snapshots
+│   │   ├── documents/                # Publication, exports, uploads and parsing
+│   │   ├── chat/                     # Streaming and history windows
+│   │   ├── ai/                       # Model selection and solving
+│   │   ├── knowledge/                # Indexing, retrieval and evidence
+│   │   ├── controller/               # HTTP endpoints
+│   │   │   └── admin/                # Accounts, classes and reporting
+│   │   ├── classroom/                # Membership, teacher grants and assignments
+│   │   ├── practice/                 # Practice, bank, reviews and retests
+│   │   ├── insights/                 # Learning and solution metrics
 │   │   ├── service/                  # Business services
 │   │   │   ├── impl/                 # Implementations
 │   │   │   └── strategy/             # Strategy pattern (question parsing)
 │   │   ├── config/                   # Configuration (AI/model channels/SSE/Redis/OSS/Swagger)
-│   │   ├── tool/                     # AI tools (RAGSearchTool/ImageViewTool)
+│   │   ├── tool/                     # AI tools (ImageViewTool)
 │   │   ├── interceptor/              # Interceptors (JWT/Log/Admin)
 │   │   ├── aspect/                   # AOP aspect (audit log)
 │   │   ├── annotation/               # Custom annotations (@AuditLog)
 │   │   ├── mapper/                   # MyBatis-Plus mappers
 │   │   ├── pojo/                     # Entities and DTOs
 │   │   │   ├── entity/               # Database entities
-│   │   │   └── dto/                  # Data transfer objects (incl. admin)
+│   │   │   ├── dto/                  # API data structures
+│   │   │   └── vo/                   # Response projections
 │   │   ├── enums/                    # Enums (question types/model types/model channels)
 │   │   ├── common/                   # Shared classes (Result/constants)
 │   │   └── util/                     # Utilities (JWT/Argon2id/ApiKeyEncryptor)
@@ -307,21 +314,22 @@ PKQB/
 │
 ├── frontend/                         # Student app
 │   ├── src/
-│   │   ├── views/                    # Pages (12)
+│   │   ├── views/                    # Student pages
 │   │   │   ├── Home.vue
 │   │   │   ├── Login.vue / Register.vue
-│   │   │   ├── MyFiles.vue           # Files / practice
-│   │   │   ├── ClassFiles.vue        # Class files
+│   │   │   ├── Today.vue             # Study plan
+│   │   │   ├── StudyRoom.vue         # Practice and summaries
+│   │   │   ├── RetestRoom.vue        # Delayed retests
+│   │   │   ├── Teaching.vue          # Assignments and reports
+│   │   │   ├── Library.vue           # Personal, class, bank and draft views
 │   │   │   ├── RubricUpload.vue      # Paper upload
 │   │   │   ├── AIChat.vue            # AI chat
 │   │   │   ├── RAGChat.vue           # RAG Q&A
 │   │   │   ├── KBUpload.vue          # Knowledge-base upload
 │   │   │   ├── WrongQuestionBook.vue # Wrong questions
-│   │   │   ├── History.vue           # Chat history
-│   │   │   ├── Settings.vue          # Settings
-│   │   │   └── Upload.vue            # File upload
-│   │   ├── components/               # Shared components
-│   │   ├── composables/              # Composables (useWebSocket/useToast, etc.)
+│   │   │   └── Settings.vue          # Profile and model settings
+│   │   ├── components/               # ExamPlayer, ChatWorkspace, settings and uploads
+│   │   ├── composables/              # Chat, practice, upload and notification state
 │   │   ├── stores/                   # Pinia stores
 │   │   ├── api/                      # Axios wrapper and API definitions
 │   │   ├── router/                   # Routes
@@ -330,7 +338,7 @@ PKQB/
 │
 ├── admin-frontend/                   # Admin app (standalone)
 │   └── src/
-│       ├── views/                    # Pages (Login/AdminUsers/AdminClasses/Layout)
+│       ├── views/                    # Sign-in, accounts, classes, approvals and reports
 │       ├── components/               # Shared components (ToastContainer)
 │       ├── composables/              # Composables (useToast)
 │       ├── stores/                   # Pinia stores (auth)
@@ -338,7 +346,10 @@ PKQB/
 │       ├── router/                   # Routes (with auth guard)
 │       └── types/                    # TypeScript types
 │
-└── docs/                             # Diagrams (only the two images below are committed)
+└── docs/                             # Architecture, regression and upgrade guides
+    ├── 学习工作台.md
+    ├── 架构与回归.md
+    ├── 修复与升级说明.md
     ├── 系统功能模块结构图.png
     └── 系统用例图.png
 ```
@@ -374,11 +385,11 @@ Object storage uses Alibaba Cloud OSS, so no local service is needed. Configure 
 # Create the database
 mysql -u root -p -e "CREATE DATABASE IF NOT EXISTS pkqb DEFAULT CHARSET utf8mb4"
 
-# Import the base schema, then apply incremental migrations in version order
-mysql -u root -p pkqb < backend/src/main/resources/db/migration/V1__add_model_channel.sql
+# For empty databases only
+mysql -u root -p pkqb < backend/src/main/resources/db/schema.sql
 ```
 
-> A fresh environment must import the base schema first, then run the migrations under `db/migration/`.
+> Upgrade existing databases to V4 following the [migration guide](docs/修复与升级说明.md). The schema has no seed accounts or classes. Register a personal account, have an authorized operator verify the first administrator and set `role=1`, then create classes as needed.
 
 ### 3. Start the Backend
 
@@ -386,7 +397,7 @@ mysql -u root -p pkqb < backend/src/main/resources/db/migration/V1__add_model_ch
 cd backend
 # Edit src/main/resources/application.yml with MySQL/Redis/OSS/DashScope settings;
 # for OpenAI-compatible channels, also set pkqb.ai.openai.base-url and PKQB_AI_OPENAI_KEY
-./mvnw spring-boot:run
+mvn spring-boot:run
 ```
 
 The backend runs at http://localhost:5555 and the API docs are at http://localhost:5555/swagger-ui.html.
@@ -415,7 +426,17 @@ The admin app runs at http://localhost:3001. Use an existing account with `role=
 
 ## API Overview
 
-The system exposes RESTful APIs across 8 modules with 40+ endpoints. Full documentation is available in Swagger UI.
+The tables list key REST endpoints. Swagger UI provides request details. The [workspace guide](docs/学习工作台.md) explains practice, retests and reporting.
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/api/learning/today` | GET | Resume practice, reviews, assignments and suggestions |
+| `/api/practice/sessions` | POST | Start or resume a practice session |
+| `/api/learning/drafts` | GET/POST | Read or save private proofreading drafts |
+| `/api/learning/bank` | GET/POST | Personal question bank |
+| `/api/learning/retests/visit` | POST | Read the retest schedule and record a return |
+| `/api/membership/applications` | POST | Request classroom membership |
+| `/api/teaching/assignments` | GET/POST | List and publish teacher assignments |
 
 ### Authentication
 
@@ -429,36 +450,37 @@ The system exposes RESTful APIs across 8 modules with 40+ endpoints. Full docume
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/user/info` | GET | Get user info |
 | `/api/user/username` | PUT | Update username |
 | `/api/user/password` | PUT | Change password |
-| `/api/user/avatar` | POST/PUT | Upload / update avatar |
+| `/api/user/avatar/upload-path` | GET | Request an avatar upload path |
+| `/api/user/avatar` | PUT | Update the avatar |
 
 ### API Keys and Models
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/apikey` | POST/DELETE | Set / delete API key |
+| `/api/apikey` | POST/DELETE | Pass `channel` when saving or deleting one key. Pass `all=true` to clear all channels |
 | `/api/apikey/status` | GET | API key status |
-| `/api/apikey/model` | POST/DELETE | Add / delete model (pass `modelChannel` on add: `dashscope` / `openai`) |
+| `/api/apikey/model` | POST/PUT/DELETE | Create, edit or delete a model for a channel |
 | `/api/apikey/model/main` | PUT | Set main model |
-| `/api/apikey/models` | GET | List models |
 
-> Channels are defined by `ModelChannel`. Two providers are implemented today: `dashscope` (Alibaba Cloud Bailian) and `openai` (OpenAI-compatible). Additional enum values are reserved for future channels.
+> The default providers are `dashscope`, `openai` and `deepseek`. The `channels` list from `/api/apikey/status` identifies installed providers and their `vision` capability.
 
 ### Question Bank
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/rubric/add-rubric` | POST | Create paper |
+| `/api/rubric/share-class` | GET | Current eligible class |
+| `/api/rubric/add-rubric` | POST | Create a paper and verify its sharing class |
 | `/api/rubric/my` | GET | My papers |
 | `/api/rubric/public` | GET | Public papers |
 | `/api/rubric/{id}/questions` | GET | Get questions |
+| `/api/rubric/{id}/questions/snapshot` | GET | Read the questions and their version |
+| `/api/rubric/{id}/questions/append` | POST | Append up to 100 questions per request |
 | `/api/rubric/update` | PUT | Update paper |
 | `/api/rubric/{id}` | DELETE | Delete paper |
 | `/api/rubric/batch` | DELETE | Batch delete papers |
-| `/api/rubric/question/update` | PUT | Update question |
-| `/api/rubric/{id}/questions/batch` | POST | Batch save questions |
+| `/api/rubric/{id}/questions/batch` | POST | Save questions with the snapshot `version` and existing question IDs |
 | `/api/rubric/generate-html` | POST | Generate paper HTML |
 | `/api/rubric/upload-image` | POST | Upload question image |
 
@@ -466,7 +488,6 @@ The system exposes RESTful APIs across 8 modules with 40+ endpoints. Full docume
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/files/upload` | POST | Upload file |
 | `/api/files/my` | GET | My files |
 | `/api/files/class/public` | GET | Class public files |
 | `/api/files/download/{id}` | GET | Download file |
@@ -481,22 +502,29 @@ The system exposes RESTful APIs across 8 modules with 40+ endpoints. Full docume
 | `/api/ai/rag-query` | POST | RAG Q&A (SSE streaming) |
 | `/api/ai/add-documentsFile` | POST | Upload documents to the knowledge base |
 | `/api/ai/handle-rubricFile` | POST | Parse paper files with image recognition |
-| `/api/ai/ai-solve` | POST | AI solving |
+| `/api/ai/kb-upload-task/{taskId}` | GET | Check knowledge file upload status |
+| `/api/ai/rubric-parse-task/{taskId}` | GET | Check paper parsing status |
+| `/api/ai/tasks/recent` | GET | Recent jobs for `kind=PAPER` or `KNOWLEDGE` |
+| `/api/ai/handle-rubricFile-local` | POST | Parse a paper locally |
+| `/api/ai/solutions` | POST | Structured answer, explanation and step array |
+| `/api/ai/ai-solve` | POST | Legacy string response |
+| `/api/ai/history/page` | GET | Load earlier messages using `before` and `anchor` |
 | `/api/ai/get-historyList` | GET | Chat history list |
 | `/api/ai/get-history-by-sessionId` | GET | Messages of a session |
 | `/api/ai/delete-history` | DELETE | Delete a session |
+| `/api/ai/delete-messages` | DELETE | Delete by position and message ID |
 | `/api/ai/usage` | GET | AI usage statistics |
 
-> Long papers: 50MB per file and at most 300 pages / 200 text chunks per parse (see `pkqb.ai.parse`). Larger inputs prompt the user to split the upload.
+> Defaults are 50 MB per file, 300 PDF pages, 2 million extracted characters and 200 text chunks per paper. Finished job results remain available for two hours. Explicitly saved drafts persist separately. Students may retain a private source file up to 20 MiB for 30 days.
 
 ### Wrong Questions
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/wrong-question` | POST | Add a wrong question (duplicates accumulate) |
-| `/api/wrong-question/list` | GET | List wrong questions grouped by paper |
+| `/api/wrong-question` | POST | Validate `version` and deduplicate by `attemptId` |
+| `/api/wrong-question/list` | GET | Filter by paper, repeated mistakes or paused reviews |
 | `/api/wrong-question/today-review` | GET | Today's review queue |
-| `/api/wrong-question/review` | POST | Submit review result (updates SM-2 parameters) |
+| `/api/wrong-question/review` | POST | Submit review result (updates modified SM-2 parameters) |
 | `/api/wrong-question/stats` | GET | Wrong-question statistics |
 | `/api/wrong-question/{id}` | DELETE | Delete a wrong question |
 
@@ -505,8 +533,8 @@ The system exposes RESTful APIs across 8 modules with 40+ endpoints. Full docume
 | Endpoint | Method | Description |
 |----------|--------|-------------|
 | `/api/notification/subscribe` | GET | SSE notification subscription |
-| `/api/notification/list` | GET | Notification list |
-| `/api/notification/unread-count` | GET | Unread count |
+| `/api/notification/list` | GET | List notifications. The client counts unread items using `isRead`. |
+| `/api/notification/clear` | POST | Clear the current user’s notifications |
 | `/api/notification/read/{id}` | PUT | Mark as read |
 | `/api/notification/read-all` | PUT | Mark all as read |
 | `/api/notification/{id}` | DELETE | Delete notification |
@@ -515,7 +543,10 @@ The system exposes RESTful APIs across 8 modules with 40+ endpoints. Full docume
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/admin/auth/login` | POST | Admin login (dedicated endpoint, not `/auth/login`) |
+| `/api/admin/auth/login`, `/api/admin/auth/logout` | POST | Sign in or revoke the current admin token |
+| `/api/admin/membership/applications` | GET | Pending membership requests |
+| `/api/admin/membership/teachers` | GET/PUT | List, grant or revoke class teacher permissions |
+| `/api/admin/learning/overview` | GET | Aggregate metrics for 7, 30 or 90 days |
 | `/api/admin/user/page` | GET | Paginated accounts (filter by keyword/class/role) |
 | `/api/admin/user` | POST | Create account (with initial password) |
 | `/api/admin/user/{id}` | PUT | Update account (username/student no/class/role) |
@@ -532,7 +563,7 @@ The system exposes RESTful APIs across 8 modules with 40+ endpoints. Full docume
 
 ```bash
 # Terminal 1: backend
-cd backend && ./mvnw spring-boot:run
+cd backend && mvn spring-boot:run
 
 # Terminal 2: student frontend
 cd frontend && npm run dev
@@ -546,32 +577,28 @@ cd admin-frontend && npm run dev
 1. **Build the frontends**:
 
 ```bash
-# Student app
-cd frontend && npm run build
-
-# Admin app
-cd ../admin-frontend && npm run build
+# From the repository root. Omit --base=/admin/ for an admin app on its own domain root.
+npm --prefix frontend run build
+npm --prefix admin-frontend run build -- --base=/admin/
 ```
 
-2. **Deploy the frontends**: serve `frontend/dist/` and `admin-frontend/dist/` from Nginx with a reverse proxy:
+2. Serve the contents of `frontend/dist/` from `/srv/pkqb/www/` and the contents of `admin-frontend/dist/` from its `admin/` subdirectory. Both apps use `/api/`. This example assumes upstream TLS termination.
 
 ```nginx
 server {
     listen 80;
     server_name your-domain.com;
 
-    # Paper PDFs up to 50MB; keep in sync with the backend multipart limit
-    client_max_body_size 50m;
+    # Allow room for multipart fields in addition to the 50 MB file.
+    client_max_body_size 52m;
 
-    # Admin static assets (separate path to avoid conflicts)
+    root /srv/pkqb/www;
+    location = /admin { return 301 /admin/; }
     location /admin/ {
-        alias /path/to/admin-frontend/dist/;
         try_files $uri $uri/ /admin/index.html;
     }
 
-    # Student static assets
     location / {
-        root /path/to/frontend/dist;
         try_files $uri $uri/ /index.html;
     }
 
@@ -593,14 +620,14 @@ server {
 
 ```bash
 cd backend
-./mvnw clean package -DskipTests
+mvn clean package -DskipTests
 java -jar target/pkqb-0.0.1-SNAPSHOT.jar
 ```
 
 ### Deployment Notes
 
-1. **Database migrations**: import the base schema first, then apply the scripts under `backend/src/main/resources/db/migration/` in version order.
+1. Initialize an empty database with `db/schema.sql`. For existing data, [upgrade to V4](docs/修复与升级说明.md) and check active accounts, exports and all 19 new tables.
 2. **SSE proxy settings**: set `proxy_buffering off` and extend `proxy_read_timeout` when reverse-proxying the API, otherwise notification streams are buffered and delayed or dropped.
 3. **HTTPS**: SSE works over plain HTTP and adapts to `https://` automatically; no extra configuration needed.
 4. **Model and OSS credentials**: the default channel is Alibaba Cloud Bailian and needs `Spring_ai_alibaba`; OpenAI-compatible channels need `PKQB_AI_OPENAI_KEY` and `pkqb.ai.openai.base-url`; object storage needs `AccessKey_ID`, `AccessKey_Secret`, and the bucket name.
-5. **Upload size**: the backend allows 50MB, so Nginx must set `client_max_body_size 50m;` or large uploads will be rejected with 413.
+5. **Upload size**　Allow 50 MB per file and 52 MB per request for multipart headers and form fields. Set the reverse proxy limit to 52 MB.

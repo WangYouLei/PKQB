@@ -56,7 +56,7 @@ public class ApiKeyEncryptor {
 
             return Base64.getEncoder().encodeToString(buffer.array());
         } catch (Exception e) {
-            log.error("API Key 加密失败: {}", e.getMessage());
+            log.error("API Key 加密失败: {}", e.getClass().getSimpleName());
             throw new RuntimeException("API Key 加密失败", e);
         }
     }
@@ -89,7 +89,7 @@ public class ApiKeyEncryptor {
             byte[] decrypted = cipher.doFinal(encrypted);
             return new String(decrypted, StandardCharsets.UTF_8);
         } catch (Exception e) {
-            log.error("API Key 解密失败: {}", e.getMessage());
+            log.error("API Key 解密失败: {}", e.getClass().getSimpleName());
             throw new RuntimeException("API Key 解密失败", e);
         }
     }

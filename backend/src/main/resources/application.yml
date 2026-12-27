@@ -4,12 +4,12 @@ server:
 spring:
   data:
     redis:
-      host: 192.168.236.200
+      host: 192.168.248.180
       port: 6379
       database: 0
       timeout: 3000
   datasource:
-    url: jdbc:mysql://127.0.0.1:3306/pkqb?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    url: jdbc:mysql://192.168.248.180:3306/pkqb?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
     username: root
     password: 123456
     driver-class-name: com.mysql.cj.jdbc.Driver
@@ -20,7 +20,8 @@ spring:
     multipart:
       # 长试卷 PDF 常见超过 8MB，放宽到 50MB；Nginx 侧需同步 client_max_body_size
       max-file-size: 50MB
-      max-request-size: 50MB
+      # 预留表单字段和 multipart 边界，保证 50 MB 文件也能上传。
+      max-request-size: 52MB
   ai:
     retry:
       max-attempts: 2

@@ -1,4 +1,4 @@
-import { post, get, del, put } from './request'
+import request, { post, get, del, put } from './request'
 import type { Result, RegisterRequest, LoginRequest, LoginResponse, HtmlFileItem, QuestionItem, RubricItem, RubricQuestion, RubricGenerateResponse, ApiKeyStatus, HistorySessionData, WrongQuestion, WrongQuestionPage, WrongQuestionStats, NotificationItem } from '@/types'
 
 export const apiRegister = async (data: RegisterRequest) => {
@@ -14,18 +14,6 @@ export const apiLogin = async (data: LoginRequest) => {
 export const apiLogout = async () => {
   const res = await post<void>('/auth/logout')
   return res
-}
-
-export const apiUploadFile = async (file: File, fileName: string, isPrivate: boolean) => {
-  const formData = new FormData()
-  formData.append('file', file)
-  formData.append('file_name', fileName)
-  formData.append('is_private', String(isPrivate))
-  const { default: request } = await import('./request')
-  const res = await request.post('/files/upload', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' }
-  })
-  return res.data as Result<HtmlFileItem>
 }
 
 export const apiGetMyFiles = async () => {
@@ -54,10 +42,10 @@ export const apiGetClassPublicFiles = async () => {
 // ========== AI 相关 API ==========
 
 /** 上传文档到知识库（文件） */
-export const apiAddDocumentsFile = async (file: File) => {
+export const apiAddDocumentsFile = async (file: File, requestId?: string) => {
   const formData = new FormData()
   formData.append('file', file)
-  const { default: request } = await import('./request')
+  if (requestId) formData.append('requestId', requestId)
   const res = await request.post('/ai/add-documentsFile', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
     // 50MB 文件上传耗时受网络影响较大，避免默认 30s 超时
@@ -67,13 +55,13 @@ export const apiAddDocumentsFile = async (file: File) => {
 }
 
 /** 上传题目文件解析（AI，异步）：提交任务并返回任务ID */
-export const apiAddRubricFile = async (file: File, modelType?: number) => {
+export const apiAddRubricFile = async (file: File, modelType?: number, requestId?: string) => {
   const formData = new FormData()
   formData.append('file', file)
+  if (requestId) formData.append('requestId', requestId)
   if (modelType !== undefined) {
     formData.append('modelType', String(modelType))
   }
-  const { default: request } = await import('./request')
   const res = await request.post('/ai/handle-rubricFile', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
     // 提交阶段需把整份文件读入内存，50MB 文件留足上传时间
@@ -83,6 +71,18 @@ export const apiAddRubricFile = async (file: File, modelType?: number) => {
 }
 
 /** 题目文件异步解析任务状态 */
+export type UploadKind = 'PAPER' | 'KNOWLEDGE'
+export interface RecentUpload {
+  taskId: string
+  fileName: string
+  status: 'RUNNING' | 'SUCCESS' | 'FAILED'
+  message: string
+  createTime: string
+}
+
+/** 仅查询当前登录用户的同类任务，不在浏览器长期保存文件或试卷内容。 */
+export const apiRecentUploads = (kind: UploadKind) => get<RecentUpload[]>('/ai/tasks/recent', { kind })
+
 export interface RubricParseTaskStatus {
   taskId: string
   status: 'RUNNING' | 'SUCCESS' | 'FAILED'
@@ -107,7 +107,6 @@ export const apiGetKbUploadTask = async (taskId: string) => {
 export const apiAddRubricFileLocal = async (file: File) => {
   const formData = new FormData()
   formData.append('file', file)
-  const { default: request } = await import('./request')
   const res = await request.post('/ai/handle-rubricFile-local', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 300000
@@ -122,6 +121,10 @@ export const apiGetHistoryList = async (type: 'rag' | 'chat') => {
 }
 
 /** 根据 sessionId 获取具体对话历史 */
+export const apiGetHistoryPage = (sessionId: string, type: 'rag' | 'chat', before?: number, anchor?: string) =>
+  get<{ offset: number; messages: HistorySessionData[] }>('/ai/history/page', { sessionId, type, before, anchor })
+
+/** 兼容需要完整会话的调用方。 */
 export const apiGetHistoryBySessionId = async (sessionId: string, type: 'rag' | 'chat') => {
   const res = await get<HistorySessionData[]>('/ai/get-history-by-sessionId', { sessionId, type })
   return res
@@ -134,8 +137,8 @@ export const apiDeleteHistory = async (sessionId: string, type: 'rag' | 'chat') 
 }
 
 /** 删除会话中的指定消息 */
-export const apiDeleteMessages = async (sessionId: string, type: 'rag' | 'chat', messageIndices: number[]) => {
-  const res = await del<boolean>('/ai/delete-messages', undefined, { sessionId, type, messageIndices: messageIndices.join(',') })
+export const apiDeleteMessages = async (sessionId: string, type: 'rag' | 'chat', messageIndices: number[], messageIds?: string[]) => {
+  const res = await del<boolean>('/ai/delete-messages', undefined, { sessionId, type, messageIndices: messageIndices.join(','), messageIds: messageIds?.join(',') })
   return res
 }
 
@@ -146,6 +149,9 @@ export const apiGetUsage = async (type: 'rag' | 'chat') => {
 }
 
 // ========== 试卷相关 API ==========
+
+/** 获取当前可共享试卷的班级，未分班时为空。 */
+export const apiGetShareClass = () => get<{ id: number; className: string } | null>('/rubric/share-class')
 
 /** 获取我的试卷列表 */
 export const apiGetMyRubrics = async () => {
@@ -160,13 +166,17 @@ export const apiGetPublicRubrics = async () => {
 }
 
 /** 根据试卷ID获取题目列表 */
+export const apiGetRubricSnapshot = (rubricId: number) =>
+  get<{ version: number; questions: RubricQuestion[] }>(`/rubric/${rubricId}/questions/snapshot`)
+
+/** 获取不带编辑版本的兼容题目列表 */
 export const apiGetQuestionsByRubricId = async (rubricId: number) => {
   const res = await get<RubricQuestion[]>(`/rubric/${rubricId}/questions`)
   return res
 }
 
 /** 修改试卷 */
-export const apiUpdateRubric = async (data: { id: number; title: string; isPrivate: boolean }) => {
+export const apiUpdateRubric = async (data: { id: number; title: string; isPrivate: boolean; classId?: number }) => {
   const res = await put<void>('/rubric/update', data)
   return res
 }
@@ -181,7 +191,6 @@ export const apiBatchDeleteRubrics = async (rubricIds: number[]) => {
 export const apiUploadResourceImage = async (file: File) => {
   const formData = new FormData()
   formData.append('file', file)
-  const { default: request } = await import('./request')
   const res = await request.post('/rubric/upload-image', formData, {
     headers: { 'Content-Type': 'multipart/form-data' }
   })
@@ -213,14 +222,17 @@ export const apiGenerateRubricHtml = async (rubricId: number, fileName?: string,
 // ========== API Key 管理 ==========
 
 /** 保存用户 API Key */
-export const apiSaveApiKey = async (apiKey: string) => {
-  const res = await post<string>('/apikey', { apiKey })
+export const apiSaveApiKey = async (apiKey: string, channel: string) => {
+  const res = await post<string>('/apikey', { apiKey, channel })
   return res
 }
 
 /** 删除用户 API Key */
-export const apiDeleteApiKey = async () => {
-  const res = await del<string>('/apikey')
+export const apiDeleteApiKey = (channel: string) => del<string>('/apikey', undefined, { channel })
+
+/** 用户单独确认后，才删除所有渠道和关联模型。 */
+export const apiDeleteAllApiKeys = async () => {
+  const res = await del<string>('/apikey', undefined, { all: true })
   return res
 }
 
@@ -232,8 +244,10 @@ export const apiGetApiKeyStatus = async () => {
 
 /** 添加用户模型 */
 export const apiAddModel = async (modelName: string, modelType: number = 1, modelChannel?: string) => {
-  const res = await post<string>('/apikey/model', null, { modelName, modelType, modelChannel })
-  return res
+  const res = await request.post<Result<string>>('/apikey/model', null, {
+    params: { modelName, modelType, modelChannel }, timeout: 190_000
+  })
+  return res.data
 }
 
 /** 删除用户模型 */
@@ -244,8 +258,10 @@ export const apiDeleteModel = async (modelId: number) => {
 
 /** 修改用户模型（名称与渠道） */
 export const apiUpdateModel = async (modelId: number, modelName: string, modelChannel?: string) => {
-  const res = await put<string>('/apikey/model', null, { modelId, modelName, modelChannel })
-  return res
+  const res = await request.put<Result<string>>('/apikey/model', null, {
+    params: { modelId, modelName, modelChannel }, timeout: 190_000
+  })
+  return res.data
 }
 
 /** 设置主模型 */
@@ -285,33 +301,61 @@ export const apiUpdatePassword = async (oldPassword: string, newPassword: string
 // ========== AI 解答相关 API ==========
 
 /** AI解答题目 */
+export interface SolutionReference {
+  number: number
+  fileId: number
+  source: string
+  version: string
+  page?: number | null
+  chunk?: number | null
+  text: string
+}
+
+export interface SolutionResponse {
+  receipt?: string | null
+  answer: string
+  explanation: string
+  steps: string[]
+  status?: 'SUGGESTION' | 'CONFLICT' | 'UNVERIFIED'
+  checks?: string[]
+  references?: SolutionReference[]
+  diagnosis?: string
+  covered?: string[]
+  missing?: string[]
+  verification?: Pick<SolutionResponse, 'answer' | 'explanation' | 'status'> | null
+}
+
+export const apiSolve = async (question: { questionText: string; questionType: string; options: string[]; useKnowledge?: boolean; verify?: boolean }, signal?: AbortSignal) => {
+  const res = await request.post<Result<SolutionResponse>>('/ai/solutions', question, { timeout: 150_000, signal })
+  return res.data
+}
+
+/** 兼容旧版单项解答和字符串响应协议。 */
 export const apiAiSolveQuestion = async (params: {
   questionText: string
   questionType: string
   optionsJson?: string
   generateType: 'answer' | 'explanation' | 'steps' | 'all'
-}) => {
-  const res = await post<string>('/ai/ai-solve', null, params)
-  return res
+}, signal?: AbortSignal) => {
+  // 并行解题最长等待 120 秒，保留网络传输余量；切换试卷时取消等待。
+  const res = await request.post<Result<string>>('/ai/ai-solve', null, { params, timeout: 150_000, signal })
+  return res.data
 }
 
-/** 更新题目 */
-export const apiUpdateQuestion = async (data: {
-  id: number
-  questionType?: string
-  questionText?: string
-  optionsJson?: string
-  answer?: string
-  explanation?: string
-  calculationStepsJson?: string
-}) => {
-  const res = await put<void>('/rubric/question/update', data)
-  return res
-}
+/** 创建试卷，作者身份由服务端按当前登录用户核验。 */
+export const apiCreateRubric = (data: {
+  title: string
+  className: string
+  classId?: number
+  createId: number | null
+  createStudentNo: string
+  isPrivate: boolean
+  rubrics: QuestionItem[]
+}, proofSeconds?: number) => post<string>('/rubric/add-rubric', data, { proofSeconds })
 
 /** 批量保存题目 */
-export const apiBatchSaveQuestions = async (rubricId: number, questions: RubricQuestion[]) => {
-  const res = await post<void>(`/rubric/${rubricId}/questions/batch`, questions)
+export const apiBatchSaveQuestions = async (rubricId: number, questions: RubricQuestion[], version: number) => {
+  const res = await post<void>(`/rubric/${rubricId}/questions/batch`, questions, { version })
   return res
 }
 
@@ -324,14 +368,15 @@ export const apiAppendRubricQuestions = async (rubricId: number, questions: Ques
 // ========== 错题本相关 API ==========
 
 /** 添加错题 */
-export const apiAddWrongQuestion = async (data: { questionId: number; rubricId: number; userAnswer?: string }) => {
+export const apiAddWrongQuestion = async (data: { questionId: number; rubricId: number; userAnswer?: string; version?: number; attemptId?: string }) => {
   const res = await post<void>('/wrong-question', data)
   return res
 }
 
 /** 获取错题列表（服务端分页） */
-export const apiGetWrongQuestions = async (page = 1, pageSize = 20) => {
-  const res = await get<WrongQuestionPage>('/wrong-question/list', { page, pageSize })
+export type ReviewFilter = 'ALL' | 'REPEATED' | 'PAUSED'
+export const apiGetWrongQuestions = async (page = 1, pageSize = 20, filter: ReviewFilter = 'ALL', rubricId?: number) => {
+  const res = await get<WrongQuestionPage>('/wrong-question/list', { page, pageSize, filter, rubricId })
   return res
 }
 
@@ -342,7 +387,11 @@ export const apiGetTodayReviewQuestions = async () => {
 }
 
 /** 提交复习结果 */
-export const apiSubmitReviewResult = async (data: { wrongQuestionId: number; correct: boolean }) => {
+export type Grade = { verdict: 'CORRECT' | 'INCORRECT' | 'PENDING'; reason: string; details: string[] }
+export const apiCheckReview = (id: number, answer: string, nextReviewDate: string) =>
+  post<Grade>('/wrong-question/' + id + '/check', { answer, nextReviewDate })
+
+export const apiSubmitReviewResult = async (data: { wrongQuestionId: number; correct: boolean; nextReviewDate?: string; answer?: string }) => {
   const res = await post<void>('/wrong-question/review', data)
   return res
 }

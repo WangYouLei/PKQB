@@ -30,17 +30,11 @@ public class LogInterceptor implements HandlerInterceptor {
         long startTime = System.currentTimeMillis();
         request.setAttribute(START_TIME, startTime);
 
-        // 记录请求信息（对URL中的token参数脱敏，防止SSE订阅等场景的JWT令牌明文落盘日志后被窃取重放）
-        String queryString = request.getQueryString();
-        String requestUri = request.getRequestURI();
-        String fullUri = queryString != null
-                ? requestUri + "?" + queryString.replaceAll("(?i)(token=)[^&]*", "$1***")
-                : requestUri;
-        
+        // 查询参数可能含凭证、题目和用户输入，日志只记录请求路径。
         log.info("[{}] {} {} | IP: {} | UA: {}", 
                 requestId, 
                 request.getMethod(), 
-                fullUri,
+                request.getRequestURI(),
                 getClientIp(request),
                 request.getHeader("User-Agent"));
 
@@ -67,7 +61,7 @@ public class LogInterceptor implements HandlerInterceptor {
                     request.getRequestURI(),
                     response.getStatus(),
                     duration,
-                    ex.getMessage());
+                    ex.getClass().getSimpleName());
         } else {
             log.info("[{}] {} {} | Status: {} | Cost: {}ms", 
                     requestId,

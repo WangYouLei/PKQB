@@ -1,6 +1,7 @@
 import axios, { type AxiosResponse } from 'axios'
 import type { Result } from '@/types'
 import { useToast } from '@/composables/useToast'
+import { clearSession } from '@/utils/session'
 
 const request = axios.create({
   baseURL: '/api',
@@ -8,21 +9,24 @@ const request = axios.create({
   withCredentials: true,
 })
 
+// 只在内存中关联请求与当时的登录，防止切换账号后旧请求的 401 清除新会话。
+const requestSession = new WeakMap<object, string | null>()
+request.interceptors.request.use(config => {
+  requestSession.set(config, localStorage.getItem('token'))
+  return config
+})
+
 request.interceptors.response.use(
   (response: AxiosResponse) => {
     return response
   },
   (error) => {
+    if (axios.isCancel(error)) return Promise.reject(error)
     const toast = useToast()
     
     if (error.response?.status === 401) {
-      localStorage.removeItem('token')
-      localStorage.removeItem('userId')
-      localStorage.removeItem('username')
-      localStorage.removeItem('studentNo')
-      localStorage.removeItem('classId')
-      localStorage.removeItem('className')
-      localStorage.removeItem('avatarUrl')
+      const expected = requestSession.get(error.config)
+      if (expected == null || !clearSession(expected)) return Promise.reject(error.response.data || error)
       toast.error('登录已过期，请重新登录')
       window.location.href = '/login'
     } else if (error.response?.status === 403) {

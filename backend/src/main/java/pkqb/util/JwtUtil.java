@@ -18,31 +18,36 @@ import java.util.Map;
 @Component
 public class JwtUtil {
 
-    @Value("${jwt.secret}")
-    private String secret;
+    /** 只在初始化时创建验证和签发共用的密钥对象。 */
+    private final SecretKey signingKey;
+    /** 凭证有效期，单位毫秒。 */
+    private final long expiration;
 
-    @Value("${jwt.expiration}")
-    private long expiration;
-
-    private SecretKey getSigningKey() {
-        byte[] keyBytes = secret.getBytes(StandardCharsets.UTF_8);
-        return Keys.hmacShaKeyFor(keyBytes);
+    /** 从既有 JWT 配置构造签发器，无需在每次请求中重复转换密钥。 */
+    public JwtUtil(@Value("${jwt.secret}") String secret, @Value("${jwt.expiration}") long expiration) {
+        this.signingKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+        this.expiration = expiration;
     }
 
     /**
-     * 生成 JWT Token
+     * 生成登录凭证。每次登录具有独立标识，即使同一秒登录，退出其中一个也不会影响另一个。
+     * @param userId 有效账号主键
+     * @param username 签发时的用户名，后续审计以数据库现值为准
+     * @param authVersion 本次校验密码时读取的凭证版本
      */
-    public String generateToken(Long userId, String username) {
+    public String generateToken(Long userId, String username, Long authVersion) {
         Map<String, Object> claims = new HashMap<>();
         claims.put("userId", userId);
         claims.put("username", username);
+        claims.put("authVersion", authVersion);
+        claims.put("jti", java.util.UUID.randomUUID().toString());
 
         return Jwts.builder()
                 .claims(claims)
                 .subject(username)
                 .issuedAt(new Date())
                 .expiration(new Date(System.currentTimeMillis() + expiration))
-                .signWith(getSigningKey())
+                .signWith(signingKey)
                 .compact();
     }
 
@@ -51,7 +56,7 @@ public class JwtUtil {
      */
     public Claims parseToken(String token) {
         return Jwts.parser()
-                .verifyWith(getSigningKey())
+                .verifyWith(signingKey)
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();

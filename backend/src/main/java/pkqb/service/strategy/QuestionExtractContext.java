@@ -18,8 +18,8 @@ public class QuestionExtractContext {
     private static final Pattern ANSWER_IN_BRACKETS = Pattern.compile(".*\\(([A-D]+)\\)\\s*$");
     private static final Pattern MULTI_ANSWER_NO_BRACKETS = Pattern.compile(".*[？?]?\\s*([A-D]{2,})\\s*$");
     private static final Pattern SINGLE_ANSWER = Pattern.compile(".*[？?]?\\s*([A-D])\\s*$");
-    private static final Pattern OPTION_PATTERN = Pattern.compile("^([A-D])[.、、]\\s*(.+)");
-    private static final Pattern MULTI_OPTION_LINE = Pattern.compile("([A-D])[.、]\\s*([^A-D]+?)(?=\\s+[A-D][.、]|$)");
+    // 只在行首或空白之后识别选项序号，保留正文中的英文和数字。
+    private static final Pattern OPTION_MARKER = Pattern.compile("(?U)(?<!\\S)([A-Z])[.．、：:）)]");
     private static final Pattern ANSWER_LINE = Pattern.compile("(答案|Answer|参考答案)[:：]\\s*(.+)");
     private static final Pattern EXPLANATION_LINE = Pattern.compile("(解析|Explanation|解析如下)[:：]\\s*(.+)");
     private static final Pattern CALCULATION_STEP = Pattern.compile("(步骤\\d*|第\\d*步)[:：.]?\\s*(.+)");
@@ -49,17 +49,10 @@ public class QuestionExtractContext {
         for (String line : lines) {
             line = line.trim();
             if (line.isEmpty()) {
-                if (currentResult != null && currentResult.getQuestion() != null) {
-                    addQuestionToList(questions, currentResult, currentOptions, currentAnswer, currentExplanation, calculationSteps);
-                    currentResult = null;
-                    currentOptions = new ArrayList<>();
-                    currentAnswer = null;
-                    currentExplanation = null;
-                    calculationSteps = new ArrayList<>();
-                }
+                // PDF 文本抽取常在题干和各选项间插入空行，下一道题号才结束本题。
                 continue;
             }
-            
+
             Matcher qm = QUESTION_NUMBER_PATTERN.matcher(line);
             if (qm.find()) {
                 if (currentResult != null && currentResult.getQuestion() != null) {
@@ -72,31 +65,31 @@ public class QuestionExtractContext {
                 currentExplanation = null;
                 calculationSteps = new ArrayList<>();
                 
-                currentResult = extractQuestionWithStrategy(questionText, qm);
-                continue;
-            }
-            
-            Matcher om = OPTION_PATTERN.matcher(line);
-            if (om.find()) {
-                String optionLetter = om.group(1);
-                String optionText = om.group(2).trim();
-                currentOptions.add(optionLetter + ". " + optionText);
-                continue;
-            }
-            
-            Matcher multiOptionLine = MULTI_OPTION_LINE.matcher(line);
-            if (multiOptionLine.find()) {
-                Matcher m = MULTI_OPTION_LINE.matcher(line);
-                while (m.find()) {
-                    String optionLetter = m.group(1);
-                    String optionText = m.group(2).trim();
-                    if (!optionText.isEmpty()) {
-                        currentOptions.add(optionLetter + ". " + optionText);
-                    }
+                int optionsStart = inlineOptionsStart(questionText);
+                String stem = optionsStart < 0 ? questionText : questionText.substring(0, optionsStart).strip();
+                currentResult = extractQuestionWithStrategy(stem, qm);
+                if (optionsStart < 0) {
+                    continue;
                 }
-                continue;
+                line = questionText.substring(optionsStart);
             }
             
+            Matcher marker = OPTION_MARKER.matcher(line);
+            if (marker.lookingAt()) {
+                String label = marker.group(1);
+                int start = marker.end();
+                while (marker.find()) {
+                    if (marker.group(1).charAt(0) != label.charAt(0) + 1) {
+                        continue;
+                    }
+                    currentOptions.add(label + ". " + line.substring(start, marker.start()).strip());
+                    label = marker.group(1);
+                    start = marker.end();
+                }
+                currentOptions.add(label + ". " + line.substring(start).strip());
+                continue;
+            }
+
             Matcher am = ANSWER_LINE.matcher(line);
             if (am.find()) {
                 currentAnswer = am.group(2).trim();
@@ -123,6 +116,20 @@ public class QuestionExtractContext {
         return questions;
     }
     
+    /** 题干与选项同行时，以连续出现的 A、B 标识确认边界，避免把英文缩写拆成选项。 */
+    private int inlineOptionsStart(String text) {
+        Matcher marker = OPTION_MARKER.matcher(text);
+        int start = -1;
+        while (marker.find()) {
+            if ("A".equals(marker.group(1))) {
+                start = marker.start();
+            } else if (start > 0 && "B".equals(marker.group(1))) {
+                return start;
+            }
+        }
+        return -1;
+    }
+
     private QuestionExtractStrategy.QuestionExtractResult extractQuestionWithStrategy(String questionText, Matcher questionMatcher) {
         for (QuestionExtractStrategy strategy : strategies) {
             if (strategy.canHandle(questionText, questionMatcher)) {

@@ -1,16 +1,16 @@
 {
-  "name": "PKQB 智能题库系统",
+  "name": "PKQB · 练习与错题复习",
   "short_name": "PKQB",
-  "description": "智能题库管理与AI辅助学习系统",
+  "description": "导入试卷，接着上次进度练习，按计划复习错题。",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0f172a",
-  "theme_color": "#6366f1",
+  "background_color": "#f5f8f6",
+  "theme_color": "#14765d",
   "icons": [
     {
-      "src": "/favicon.ico",
+      "src": "/pkqb.svg",
       "sizes": "any",
-      "type": "image/x-icon"
+      "type": "image/svg+xml"
     }
   ]
 }

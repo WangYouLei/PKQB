@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import pkqb.config.GlobalExceptionHandler.ResourceNotFoundException;
+import pkqb.enums.UserRole;
 import pkqb.mapper.ClassMapper;
 import pkqb.mapper.UserMapper;
 import pkqb.pojo.dto.admin.AdminUserCreateRequest;
@@ -108,7 +109,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         user.setStudentNo(request.getStudentNo());
         user.setClassId(request.getClassId());
         user.setPasswordHash(Argon2idUtil.hash(request.getPassword()));
-        user.setRole(request.getRole() == null ? 0 : request.getRole());
+        user.setRole(request.getRole() == null ? UserRole.USER.code() : UserRole.requireValid(request.getRole()));
         try {
             userMapper.insert(user);
         } catch (org.springframework.dao.DuplicateKeyException e) {
@@ -152,8 +153,16 @@ public class AdminUserServiceImpl implements AdminUserService {
         if (request.getUsername() != null) user.setUsername(request.getUsername());
         if (request.getStudentNo() != null) user.setStudentNo(request.getStudentNo());
         if (request.getClassId() != null) user.setClassId(request.getClassId());
-        if (request.getRole() != null) user.setRole(request.getRole());
-        userMapper.updateById(user);
+        if (request.getRole() != null) user.setRole(UserRole.requireValid(request.getRole()));
+        try {
+            userMapper.updateById(user);
+            if (request.getClassId() != null && !request.getClassId().equals(existing.getClassId())) {
+                userMapper.revokeTeaching(id);
+                userMapper.closeApplications(id);
+            }
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            throw new IllegalArgumentException("用户名或学号已存在");
+        }
         log.info("[账号管理] 修改账号: id={}", id);
     }
 
@@ -165,6 +174,8 @@ public class AdminUserServiceImpl implements AdminUserService {
             throw new ResourceNotFoundException("账号不存在");
         }
         userMapper.deleteById(id); // @TableLogic 逻辑删除
+        userMapper.revokeTeaching(id);
+        userMapper.closeApplications(id);
         log.info("[账号管理] 删除账号(逻辑): id={}, username={}", id, existing.getUsername());
     }
 
@@ -175,10 +186,9 @@ public class AdminUserServiceImpl implements AdminUserService {
         if (existing == null) {
             throw new ResourceNotFoundException("账号不存在");
         }
-        UserEntity user = new UserEntity();
-        user.setId(id);
-        user.setPasswordHash(Argon2idUtil.hash(newPassword));
-        userMapper.updateById(user);
+        if (userMapper.changePassword(id, existing.getAuthVersion(), Argon2idUtil.hash(newPassword)) != 1) {
+            throw new IllegalArgumentException("账号或密码已变更，请刷新后重试");
+        }
         log.info("[账号管理] 重置密码: id={}", id);
     }
 }

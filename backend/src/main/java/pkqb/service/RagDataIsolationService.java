@@ -1,6 +1,7 @@
 package pkqb.service;
 
 import java.util.List;
+import org.springframework.ai.document.Document;
 import java.util.Map;
 
 /**
@@ -39,6 +40,12 @@ public interface RagDataIsolationService {
      */
     String buildFilterExpression(Long userId);
 
+    /** 二次核对文件是否存在、已完成上传且当前用户仍有权查看，只返回可用片段。 */
+    List<Document> filterAvailable(Long userId, List<Document> candidates);
+
+    /** 按文件主键完整清除已写入的片段。失败时向上抛出异常，供上传任务记录重试状态。 */
+    void purgeFragments(Long fileId);
+
     /**
      * 同步更新指定文件全部向量片段的 isPrivate 元数据（文件隐私状态变更时调用）。
      * 直接改写 RedisJSON 元数据字段，不触发重新 embedding；尽力而为，失败仅告警。
@@ -47,7 +54,7 @@ public interface RagDataIsolationService {
 
     /**
      * 删除指定文件在向量库中的全部文档片段（文件删除时同步清理，避免已删文件仍可被检索）。
-     * 尽力而为：清理失败不抛出，残留片段因权限过滤仅本人/本班可见。
+     * 尽力而为：清理失败不抛出，残留片段由文件可用性检查拦截。
      */
     void deleteDocumentsByFileId(Long fileId);
 

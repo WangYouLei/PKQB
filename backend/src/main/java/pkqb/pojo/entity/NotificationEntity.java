@@ -15,6 +15,8 @@ public class NotificationEntity {
     private Long id;
 
     private Long userId;
+    /** 关联任务号，旧通知和导出通知没有关联任务。 */
+    private String taskId;
 
     private String type;
 

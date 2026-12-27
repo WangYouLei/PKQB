@@ -23,6 +23,9 @@ public interface RateLimitService {
     @Operation(summary = "检查速率限制", description = "检查用户是否超过每日调用次数限制")
     Result<?> checkLimit(Long userId, String feature, int limit);
 
+    /** 按已确定的平台调用计次，不再用个人文本模型配置推断视觉或索引的凭据来源。 */
+    Result<?> checkPlatformLimit(Long userId, String feature, int limit);
+
     /**
      * 增加使用次数
      * 记录用户AI功能调用次数

@@ -22,7 +22,7 @@ public interface FileService {
 
     /**
      * 删除文件
-     * 从OSS和数据库中删除指定文件
+     * 先撤回指定文件，再由持久清理流程删除存储对象和索引
      *
      * @param fileId 文件ID
      * @param userId 用户ID
@@ -54,9 +54,11 @@ public interface FileService {
     FileDownload downloadFile(Long fileId, Long userId);
 
     /**
-     * 文件下载结果（元数据 + 内容）
+     * 文件下载结果。
+     * @param entity 已核验权限的文件记录
+     * @param content 按需打开对象流，由下载调用方关闭
      */
-    record FileDownload(FileEntity entity, byte[] content) {
+    record FileDownload(FileEntity entity, java.util.function.Supplier<java.io.InputStream> content) {
     }
 
     /**

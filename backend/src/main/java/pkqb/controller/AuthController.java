@@ -8,19 +8,16 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import pkqb.auth.LoginSessions;
 import pkqb.common.Result;
 import pkqb.pojo.dto.LoginRequest;
 import pkqb.pojo.dto.LoginResponse;
 import pkqb.pojo.dto.RegisterRequest;
 import pkqb.service.UserService;
-import pkqb.util.JwtUtil;
-
-import java.util.concurrent.TimeUnit;
 
 /**
  * 认证控制器
@@ -36,8 +33,8 @@ import java.util.concurrent.TimeUnit;
 public class AuthController {
 
     private final UserService userService;
-    private final JwtUtil jwtUtil;
-    private final RedisTemplate<String, Object> redisTemplate;
+    /** 与登录拦截器使用相同规则撤销单个登录凭证。 */
+    private final LoginSessions sessions;
 
     @Value("${jwt.expiration}")
     private long jwtExpiration;
@@ -93,33 +90,9 @@ public class AuthController {
     @PostMapping("/logout")
     @Operation(summary = "用户登出", description = "清除登录状态")
     public Result<Void> logout(HttpServletRequest request, HttpServletResponse response) {
-        String token = getTokenFromRequest(request);
-
-        if (token != null && jwtUtil.validateToken(token)) {
-            long remaining = jwtUtil.getTokenRemainingExpiration(token);
-            if (remaining > 0) {
-                redisTemplate.opsForValue().set("token:blacklist:" + token, "1", remaining, TimeUnit.MILLISECONDS);
-            }
-        }
-
+        sessions.revoke(request);
         String cookieValue = "token=; Path=/; HttpOnly; Max-Age=0; SameSite=Strict";
         response.setHeader("Set-Cookie", cookieValue);
         return Result.success("登出成功", null);
-    }
-
-    private String getTokenFromRequest(HttpServletRequest request) {
-        String token = request.getHeader("token");
-        if (token != null) {
-            return token;
-        }
-        Cookie[] cookies = request.getCookies();
-        if (cookies != null) {
-            for (Cookie cookie : cookies) {
-                if ("token".equals(cookie.getName())) {
-                    return cookie.getValue();
-                }
-            }
-        }
-        return null;
     }
 }

@@ -22,7 +22,7 @@ public class AuditLogServiceImpl implements AuditLogService {
     private final AuditLogMapper auditLogMapper;
 
     @Override
-    @Async
+    @Async("taskExecutor")
     public void log(Long userId, String username, String action, String resource, String resourceId, String detail, String ipAddress) {
         try {
             AuditLogEntity entity = new AuditLogEntity();
@@ -41,7 +41,7 @@ public class AuditLogServiceImpl implements AuditLogService {
     }
 
     @Override
-    @Async
+    @Async("taskExecutor")
     public void log(Long userId, String username, String action, String resource, String resourceId, String detail) {
         log(userId, username, action, resource, resourceId, detail, null);
     }

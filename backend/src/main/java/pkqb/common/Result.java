@@ -57,4 +57,13 @@ public class Result<T> {
     public static <T> Result<T> error(String message) {
         return error(500, message);
     }
+
+    /** 只转换非空业务数据，完整保留已有业务码、提示和空结果语义。 */
+    public <R> Result<R> map(java.util.function.Function<? super T, ? extends R> converter) {
+        Result<R> result = new Result<>();
+        result.setCode(code);
+        result.setMessage(message);
+        if (data != null) result.setData(converter.apply(data));
+        return result;
+    }
 }

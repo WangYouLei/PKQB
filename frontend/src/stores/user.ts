@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { apiLogout } from '@/api'
+import { clearSession } from '@/utils/session'
 
 export const useUserStore = defineStore('user', () => {
   const token = ref(localStorage.getItem('token') || '')
@@ -21,13 +22,14 @@ export const useUserStore = defineStore('user', () => {
     classId.value = user.classId
     className.value = user.className
     avatarUrl.value = user.avatarUrl || null
-    localStorage.setItem('token', user.token)
     localStorage.setItem('userId', String(user.userId))
     localStorage.setItem('username', user.username)
     localStorage.setItem('studentNo', user.studentNo)
     localStorage.setItem('classId', String(user.classId ?? ''))
     localStorage.setItem('className', user.className ?? '')
     localStorage.setItem('avatarUrl', user.avatarUrl ?? '')
+    // 资料全部写入后再通知其他标签页切换身份。
+    localStorage.setItem('token', user.token)
   }
 
   function loadFromStorage() {
@@ -54,11 +56,13 @@ export const useUserStore = defineStore('user', () => {
   }
 
   async function logout() {
+    const expected = localStorage.getItem('token')
     try {
       await apiLogout()
-    } catch (e) {
-      console.warn('Logout API failed:', e)
+    } catch {
+      console.warn('未能确认服务器退出状态，已结束本地会话')
     }
+    if (!clearSession(expected)) return
     token.value = ''
     userId.value = null
     username.value = ''
@@ -66,13 +70,6 @@ export const useUserStore = defineStore('user', () => {
     classId.value = null
     className.value = null
     avatarUrl.value = null
-    localStorage.removeItem('token')
-    localStorage.removeItem('userId')
-    localStorage.removeItem('username')
-    localStorage.removeItem('studentNo')
-    localStorage.removeItem('classId')
-    localStorage.removeItem('className')
-    localStorage.removeItem('avatarUrl')
   }
 
   return { token, userId, username, studentNo, classId, className, avatarUrl, isLoggedIn, setUser, loadFromStorage, updateAvatar, updateUsername, logout }

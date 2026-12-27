@@ -1,8 +1,9 @@
 package pkqb.service;
 
+import com.aliyun.oss.HttpMethod;
 import com.aliyun.oss.OSS;
 import com.aliyun.oss.OSSClientBuilder;
-import com.aliyun.oss.HttpMethod;
+import com.aliyun.oss.model.CannedAccessControlList;
 import com.aliyun.oss.model.GeneratePresignedUrlRequest;
 import com.aliyun.oss.model.LifecycleRule;
 import com.aliyun.oss.model.OSSObject;
@@ -15,7 +16,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Date;
@@ -46,6 +46,12 @@ public class OssService {
         this.bucketName = bucketName;
         this.ossClient = new OSSClientBuilder().build(endpoint, accessKeyId, accessKeySecret);
         log.info("[OSS] 初始化完成, endpoint: {}, bucket: {}", endpoint, bucketName);
+    }
+
+    /** 暂存上传任务原件，随写入显式设置私有对象权限，不生成公开地址。 */
+    public void stagePrivate(String objectKey, InputStream input, long size) {
+        if (!objectKey.startsWith("private-tasks/")) throw new IllegalArgumentException("暂存对象路径不正确");
+        upload(objectKey, input, "application/octet-stream", size);
     }
 
     /**
@@ -85,7 +91,7 @@ public class OssService {
             log.info("[OSS] 已设置生命周期规则：{}/ 下文件 {} 天后自动删除（保留已有规则 {} 条）",
                     prefix, EXPIRATION_DAYS, rulesToSet.size() - 1);
         } catch (Exception e) {
-            log.warn("[OSS] 设置生命周期规则失败（不影响功能）: {}", e.getMessage());
+            log.warn("[OSS] 设置生命周期规则失败（不影响功能）: {}", e.getClass().getSimpleName());
         }
     }
 
@@ -98,13 +104,23 @@ public class OssService {
      * @return 公网可访问的URL
      */
     public String upload(String objectKey, byte[] data, String contentType) {
-        ObjectMetadata metadata = new ObjectMetadata();
-        metadata.setContentType(contentType);
-        metadata.setContentLength(data.length);
-        ossClient.putObject(bucketName, objectKey, new ByteArrayInputStream(data), metadata);
         String url = getPublicUrl(objectKey);
-        log.debug("[OSS] 上传成功, key: {}, url: {}", objectKey, url);
+        upload(objectKey, new ByteArrayInputStream(data), contentType, data.length);
         return url;
+    }
+
+    /** 这些对象必须通过服务端按当前用户和共享范围校验后读取。 */
+    private static boolean protectedObject(String key) {
+        return key.startsWith("private-tasks/") || key.startsWith("private-drafts/") || key.startsWith("rubric/") || key.startsWith("knowledge/");
+    }
+
+    /** 所有写入入口统一设置内容长度、类型和对象权限，避免继承桶的公共读权限。 */
+    static ObjectMetadata uploadMetadata(String objectKey, String type, long size) {
+        ObjectMetadata metadata = new ObjectMetadata();
+        if (type != null) metadata.setContentType(type);
+        metadata.setContentLength(size);
+        if (protectedObject(objectKey)) metadata.setObjectAcl(CannedAccessControlList.Private);
+        return metadata;
     }
 
     /**
@@ -112,30 +128,10 @@ public class OssService {
      */
     public void upload(String objectKey, InputStream inputStream, String contentType, long size) {
         try {
-            ObjectMetadata metadata = new ObjectMetadata();
-            if (contentType != null) {
-                metadata.setContentType(contentType);
-            }
-            metadata.setContentLength(size);
-            ossClient.putObject(bucketName, objectKey, inputStream, metadata);
-            log.debug("[OSS] 上传成功, key: {}", objectKey);
+            ossClient.putObject(bucketName, objectKey, inputStream, uploadMetadata(objectKey, contentType, size));
         } catch (Exception e) {
-            throw new RuntimeException("上传文件到OSS失败: " + e.getMessage(), e);
+            throw new IllegalStateException("上传存储对象失败", e);
         }
-    }
-
-    /**
-     * 下载文件内容为字节数组
-     */
-    public byte[] getFile(String objectKey) {
-        return download(objectKey).getData();
-    }
-
-    /**
-     * 删除OSS文件（失败仅告警，不阻断主流程）
-     */
-    public void remove(String objectKey) {
-        delete(objectKey);
     }
 
     /**
@@ -163,7 +159,8 @@ public class OssService {
      * 格式：https://{bucketName}.{endpoint}/{objectKey}
      */
     public String getPublicUrl(String objectKey) {
-        String ep = endpoint.replaceFirst("^https?://", "");
+        if (protectedObject(objectKey)) throw new IllegalArgumentException("请通过文件下载接口访问");
+        String ep = endpoint.replaceFirst("^https?://", "").replaceFirst("/+$", "");
         return "https://" + bucketName + "." + ep + "/" + objectKey;
     }
 
@@ -172,52 +169,38 @@ public class OssService {
      * URL格式：https://{bucketName}.{endpoint}/{objectKey}
      */
     public String extractObjectKeyFromUrl(String url) {
-        if (url == null || url.isEmpty()) return null;
+        if (url == null || url.isBlank()) return null;
         try {
-            String ep = endpoint.replaceFirst("^https?://", "");
-            String prefix = "https://" + bucketName + "." + ep + "/";
-            if (url.startsWith(prefix)) {
-                return url.substring(prefix.length());
-            }
-            // 兼容可能的其他URL格式
-            if (url.contains(bucketName + "." + ep + "/")) {
-                int idx = url.indexOf(bucketName + "." + ep + "/");
-                return url.substring(idx + (bucketName + "." + ep + "/").length());
-            }
-        } catch (Exception e) {
-            log.warn("[OSS] 从URL提取objectKey失败: {}", url);
+            var uri = java.net.URI.create(url);
+            String host = bucketName + "." + endpoint.replaceFirst("^https?://", "").replaceFirst("/+$", "");
+            if (!host.equalsIgnoreCase(uri.getHost()) || uri.getUserInfo() != null || uri.getPort() != -1
+                    || !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) return null;
+            String path = uri.getPath();
+            if (path == null || path.length() < 2 || !path.startsWith("/") || path.contains("..")) return null;
+            String key = path.substring(1);
+            // 上传原件为内部私有资料，禁止把客户端提交的地址转换成暂存区读取请求。
+            return protectedObject(key) ? null : key;
+        } catch (IllegalArgumentException ex) {
+            return null;
         }
-        return null;
     }
 
-    /**
-     * 判断URL是否属于当前OSS Bucket
-     */
-    public boolean isOssUrl(String url) {
-        if (url == null || url.isEmpty()) return false;
-        String ep = endpoint.replaceFirst("^https?://", "");
-        return url.contains(bucketName + "." + ep + "/");
+    /** 只在满足单次读取预算时返回图片数据，超出预算时关闭流并抛出异常。 */
+    public OssFileData downloadLimited(String objectKey, int maxBytes) {
+        if (maxBytes < 1 || maxBytes == Integer.MAX_VALUE) throw new IllegalArgumentException("图片读取上限无效");
+        OSSObject object = ossClient.getObject(bucketName, objectKey);
+        try (InputStream input = object.getObjectContent()) {
+            byte[] data = input.readNBytes(maxBytes + 1);
+            if (data.length > maxBytes) throw new IllegalArgumentException("图片超过导出上限");
+            return new OssFileData(data, object.getObjectMetadata().getContentType());
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("图片读取失败", e);
+        }
     }
 
-    /**
-     * 下载OSS文件，返回字节数组和ContentType
-     */
-    public OssFileData download(String objectKey) {
-        try {
-            OSSObject ossObject = ossClient.getObject(bucketName, objectKey);
-            try (InputStream inputStream = ossObject.getObjectContent();
-                 ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {
-                byte[] buffer = new byte[8192];
-                int len;
-                while ((len = inputStream.read(buffer)) > 0) {
-                    outputStream.write(buffer, 0, len);
-                }
-                String contentType = ossObject.getObjectMetadata().getContentType();
-                return new OssFileData(outputStream.toByteArray(), contentType);
-            }
-        } catch (Exception e) {
-            throw new RuntimeException("下载OSS文件失败: " + e.getMessage(), e);
-        }
+    /** 打开指定存储对象的流，由调用方使用 try-with-resources 关闭。 */
+    public InputStream openStream(String objectKey) {
+        return ossClient.getObject(bucketName, objectKey).getObjectContent();
     }
 
     /**
@@ -225,11 +208,19 @@ public class OssService {
      */
     public void delete(String objectKey) {
         try {
-            ossClient.deleteObject(bucketName, objectKey);
-            log.debug("[OSS] 删除文件成功, key: {}", objectKey);
+            deleteOrThrow(objectKey);
         } catch (Exception e) {
-            log.warn("[OSS] 删除OSS文件失败（不影响主流程）, key: {}, error: {}", objectKey, e.getMessage());
+            log.warn("OSS 清理未完成，异常类型={}", e.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * 清理失败的上传任务。保留异常，使调用方能记录待重试状态。
+     * @param objectKey 当前任务创建的唯一对象键
+     * @throws RuntimeException OSS 删除失败
+     */
+    public void deleteOrThrow(String objectKey) {
+        ossClient.deleteObject(bucketName, objectKey);
     }
 
     /**

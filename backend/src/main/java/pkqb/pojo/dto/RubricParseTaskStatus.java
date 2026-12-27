@@ -16,12 +16,13 @@ public class RubricParseTaskStatus {
     public static final String STATUS_SUCCESS = "SUCCESS";
     public static final String STATUS_FAILED = "FAILED";
 
+    /** 当前登录用户的上传任务标识。 */
     private String taskId;
     /** 任务归属用户，查询时校验 */
     private Long userId;
     /** RUNNING / SUCCESS / FAILED */
     private String status;
-    /** 阶段：rendering / uploading / analyzing / merging */
+    /** 阶段，received 已接收、analyzing 处理中、done 已结束 */
     private String stage;
     /** 进度描述或失败原因 */
     private String message;

@@ -9,16 +9,23 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
-import pkqb.common.Result;
 import pkqb.common.RateLimitConstants;
+import pkqb.common.Result;
+import pkqb.documents.DocumentPolicy;
+import pkqb.enums.TaskKind;
 import pkqb.pojo.dto.AiRubric;
+import pkqb.pojo.dto.AiUsageResponse;
+import pkqb.pojo.dto.ChatHistoryMessage;
+import pkqb.pojo.dto.ChatHistoryPage;
 import pkqb.pojo.dto.QueryRequest;
+import pkqb.pojo.dto.RecentUpload;
+import pkqb.pojo.dto.SolutionRequest;
+import pkqb.pojo.dto.SolutionResponse;
 import pkqb.service.RateLimitService;
 import pkqb.service.SpringAiAlibabaService;
 import reactor.core.publisher.Flux;
-import java.util.HashMap;
+
 import java.util.List;
-import java.util.Map;
 
 @RestController
 @Slf4j
@@ -38,24 +45,24 @@ public class SpringAiAlibabaController {
     @Operation(summary = "上传知识库文档", description = "上传文档到向量知识库")
     public Result<String> addDocumentsFile(
             @Parameter(description = "文档文件") @RequestParam("file") MultipartFile file,
+            @Parameter(description = "上传请求号，网络重试时复用") @RequestParam(required = false) String requestId,
             HttpServletRequest httpRequest) {
         Long userId = (Long) httpRequest.getAttribute("userId");
         if (userId == null) {
             return Result.error("未登录或登录已过期");
         }
         // 文件类型白名单
-        String originalFilename = file.getOriginalFilename();
-        if (originalFilename == null) {
-            return Result.error("文件名不能为空");
-        }
-        String extension = originalFilename.substring(originalFilename.lastIndexOf(".") + 1).toLowerCase();
-        java.util.Set<String> allowedExtensions = java.util.Set.of(
-            "pdf", "doc", "docx", "txt", "md", "ppt", "pptx", "xls", "xlsx"
-        );
-        if (!allowedExtensions.contains(extension)) {
-            return Result.error("不支持的文件类型: " + extension);
-        }
-        return saaService.addDocuments(file, userId);
+        return saaService.addDocuments(file, userId, requestId);
+    }
+
+    /** 支持刷新后找回上传进度或查看限时草稿。 */
+    @GetMapping("/tasks/recent")
+    @Operation(summary = "查看本人近期上传任务")
+    public Result<List<RecentUpload>> recentUploads(HttpServletRequest request,
+            @Parameter(description = "PAPER 试卷解析、KNOWLEDGE 知识库上传") @RequestParam TaskKind kind) {
+        Long userId = (Long) request.getAttribute("userId");
+        if (userId == null) return Result.error(401, "请先登录");
+        return saaService.recentUploads(userId, kind);
     }
 
     @GetMapping("/kb-upload-task/{taskId}")
@@ -75,32 +82,14 @@ public class SpringAiAlibabaController {
     public Result<String> handleRubricFile(
             @Parameter(description = "题目文件") @RequestParam("file") MultipartFile file,
             HttpServletRequest httpRequest,
-            @Parameter(description = "模型类型：2=视觉模型，1=纯文本，不传则自动选择") @RequestParam(value = "modelType", required = false) Integer modelType) {
+            @Parameter(description = "模型类型：2=视觉模型，1=纯文本，不传则自动选择") @RequestParam(value = "modelType", required = false) Integer modelType,
+            @Parameter(description = "上传请求号，网络重试时复用") @RequestParam(required = false) String requestId) {
         Long userId = (Long) httpRequest.getAttribute("userId");
         if (userId == null) {
             return Result.error("未登录或登录已过期");
         }
         // 文件类型白名单
-        String originalFilename = file.getOriginalFilename();
-        if (originalFilename == null) {
-            return Result.error("文件名不能为空");
-        }
-        String extension = originalFilename.substring(originalFilename.lastIndexOf(".") + 1).toLowerCase();
-        java.util.Set<String> allowedExtensions = java.util.Set.of(
-            "pdf", "doc", "docx", "txt", "md", "ppt", "pptx", "xls", "xlsx"
-        );
-        if (!allowedExtensions.contains(extension)) {
-            return Result.error("不支持的文件类型: " + extension);
-        }
-        // 同步阶段读出文件字节：上传的临时文件在请求结束后可能被清理
-        byte[] fileBytes;
-        try {
-            fileBytes = file.getBytes();
-        } catch (java.io.IOException e) {
-            log.error("[题目文件解析-AI] 读取上传文件失败", e);
-            return Result.error("读取上传文件失败");
-        }
-        return saaService.submitRubricFileParse(originalFilename, fileBytes, userId, modelType);
+        return saaService.submitRubricFileParse(file, userId, modelType, requestId);
     }
 
     @GetMapping("/rubric-parse-task/{taskId}")
@@ -125,17 +114,8 @@ public class SpringAiAlibabaController {
             return Result.error("未登录或登录已过期");
         }
         // 文件类型白名单
-        String originalFilename = file.getOriginalFilename();
-        if (originalFilename == null) {
-            return Result.error("文件名不能为空");
-        }
-        String extension = originalFilename.substring(originalFilename.lastIndexOf(".") + 1).toLowerCase();
-        java.util.Set<String> allowedExtensions = java.util.Set.of(
-            "pdf", "doc", "docx", "txt", "md", "ppt", "pptx", "xls", "xlsx"
-        );
-        if (!allowedExtensions.contains(extension)) {
-            return Result.error("不支持的文件类型: " + extension);
-        }
+        if (file == null || file.isEmpty()) return Result.error(400, "请上传非空文件");
+        if (!DocumentPolicy.accepts(file.getOriginalFilename())) return Result.error(400, "文件名过长或格式不支持");
         return saaService.handleRubricFileLocal(file, userId);
     }
 
@@ -149,7 +129,7 @@ public class SpringAiAlibabaController {
         if (userId == null) {
             return Flux.error(new RuntimeException("未登录或登录已过期"));
         }
-        return saaService.query(request.getQuery(), request.getSessionId(), userId);
+        return saaService.query(request, userId);
     }
 
     @PostMapping(value = "/rag-query", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -161,7 +141,7 @@ public class SpringAiAlibabaController {
         if (userId == null) {
             return Flux.error(new RuntimeException("未登录或登录已过期"));
         }
-        return saaService.ragQuery(request.getQuery(), request.getSessionId(), userId);
+        return saaService.ragQuery(request, userId);
     }
 
     @GetMapping(value = "/get-historyList")
@@ -179,9 +159,20 @@ public class SpringAiAlibabaController {
         return saaService.getHistory(userId.toString(), type);
     }
 
+    /** 首页返回最后四十条，每次向前翻页需同时提供当前位置和首条消息标识。 */
+    @GetMapping("/history/page")
+    @Operation(summary = "向前分页查看本人会话记录")
+    public Result<ChatHistoryPage> historyPage(HttpServletRequest request,
+            @Parameter(description = "会话类型，chat 对话或 rag 知识库") @RequestParam String type,
+            @Parameter(description = "会话标识") @RequestParam String sessionId,
+            @Parameter(description = "当前首条消息在完整会话中的下标") @RequestParam(required = false) Integer before,
+            @Parameter(description = "当前首条消息标识") @RequestParam(required = false) String anchor) {
+        return saaService.historyPage((Long) request.getAttribute("userId"), type, sessionId, before, anchor);
+    }
+
     @GetMapping(value = "/get-history-by-sessionId")
     @Operation(summary = "获取会话历史详情", description = "获取指定会话的聊天记录")
-    public Result<Object> getHistoryById(
+    public Result<List<ChatHistoryMessage>> getHistoryById(
             @Parameter(description = "会话ID") @RequestParam(value = "sessionId") String sessionId,
             HttpServletRequest httpRequest,
             @Parameter(description = "会话类型") @RequestParam(value = "type") String type){
@@ -217,7 +208,8 @@ public class SpringAiAlibabaController {
             @Parameter(description = "会话ID") @RequestParam String sessionId,
             HttpServletRequest httpRequest,
             @Parameter(description = "会话类型：rag或chat") @RequestParam String type,
-            @Parameter(description = "消息索引列表") @RequestParam List<Integer> messageIndices) {
+            @Parameter(description = "消息索引列表") @RequestParam List<Integer> messageIndices,
+            @Parameter(description = "与下标一一对应的消息标识") @RequestParam(required = false) List<String> messageIds) {
         Long userId = (Long) httpRequest.getAttribute("userId");
         if (userId == null) {
             return Result.error("未登录或登录已过期");
@@ -228,12 +220,12 @@ public class SpringAiAlibabaController {
         if (messageIndices != null && messageIndices.size() > 100) {
             return Result.error("删除消息数量不能超过100条");
         }
-        return saaService.deleteMessages(sessionId, userId, type, messageIndices);
+        return saaService.deleteMessages(sessionId, userId, type, messageIndices, messageIds);
     }
 
     @GetMapping("/usage")
     @Operation(summary = "获取使用次数", description = "获取用户今日AI功能使用次数")
-    public Result<Map<String, Object>> getUsage(
+    public Result<AiUsageResponse> getUsage(
             HttpServletRequest httpRequest,
             @Parameter(description = "功能类型：chat或rag") @RequestParam String type) {
         Long userId = (Long) httpRequest.getAttribute("userId");
@@ -243,25 +235,22 @@ public class SpringAiAlibabaController {
         if (!"rag".equals(type) && !"chat".equals(type)) {
             return Result.error("type参数必须为rag或chat");
         }
-        Map<String, Object> result = new HashMap<>();
-        
-        boolean shouldLimit = rateLimitService.shouldRateLimit(userId);
-        result.put("hasOwnApiKey", !shouldLimit);
-        
-        if (shouldLimit) {
-            long used = rateLimitService.getTodayUsage(userId, type);
-            // 引用限流常量，保证展示额度与实际限流值一致（此前硬编码30与实际值不符，用户第11次即被拒）
-            int limit = "chat".equals(type) ? RateLimitConstants.CHAT_LIMIT : RateLimitConstants.RAG_LIMIT;
-            result.put("used", used);
-            result.put("limit", limit);
-            result.put("remaining", Math.max(0, limit - used));
-        } else {
-            result.put("used", 0);
-            result.put("limit", -1);
-            result.put("remaining", -1);
+        if (!rateLimitService.shouldRateLimit(userId)) {
+            return Result.success(new AiUsageResponse(true, 0, -1, -1));
         }
-        
-        return Result.success(result);
+        long used = rateLimitService.getTodayUsage(userId, type);
+        int limit = RateLimitConstants.FEATURE_CHAT.equals(type)
+                ? RateLimitConstants.CHAT_LIMIT : RateLimitConstants.RAG_LIMIT;
+        return Result.success(new AiUsageResponse(false, used, limit, Math.max(0, limit - used)));
+    }
+
+    /** 用请求体传递题目和选项，返回可直接展示的结构化解答。 */
+    @PostMapping("/solutions")
+    @Operation(summary = "生成整题答案、解析与计算步骤")
+    public Result<SolutionResponse> solve(@Valid @RequestBody SolutionRequest request, HttpServletRequest http) {
+        Long userId = (Long) http.getAttribute("userId");
+        if (userId == null) return Result.error(401, "请先登录");
+        return saaService.solve(request, userId);
     }
 
     @PostMapping("/ai-solve")
@@ -270,7 +259,7 @@ public class SpringAiAlibabaController {
             @Parameter(description = "题目内容") @RequestParam("questionText") String questionText,
             @Parameter(description = "题目类型") @RequestParam("questionType") String questionType,
             @Parameter(description = "选项JSON") @RequestParam(value = "optionsJson", required = false) String optionsJson,
-            @Parameter(description = "生成类型：answer/explanation/steps") @RequestParam("generateType") String generateType,
+            @Parameter(description = "生成类型：answer 答案、explanation 解析、steps 计算步骤、all 全部") @RequestParam("generateType") String generateType,
             HttpServletRequest httpRequest) {
         Long userId = (Long) httpRequest.getAttribute("userId");
         if (userId == null) {

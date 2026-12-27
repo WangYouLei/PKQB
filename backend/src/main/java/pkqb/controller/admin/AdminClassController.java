@@ -8,7 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 import pkqb.common.Result;
 import pkqb.pojo.dto.admin.AdminClassRequest;
-import pkqb.pojo.entity.ClassEntity;
+import pkqb.pojo.vo.ClassView;
 import pkqb.service.ClassService;
 
 import java.util.List;
@@ -28,20 +28,20 @@ public class AdminClassController {
 
     @GetMapping
     @Operation(summary = "查询全部班级")
-    public Result<List<ClassEntity>> list() {
-        return Result.success(classService.list());
+    public Result<List<ClassView>> list() {
+        return Result.success(classService.list().stream().map(ClassView::from).toList());
     }
 
     @PostMapping
     @Operation(summary = "新增班级")
-    public Result<ClassEntity> create(@Valid @RequestBody AdminClassRequest request) {
-        return Result.success(classService.create(request));
+    public Result<ClassView> create(@Valid @RequestBody AdminClassRequest request) {
+        return Result.success(ClassView.from(classService.create(request)));
     }
 
     @PutMapping("/{id}")
     @Operation(summary = "修改班级")
-    public Result<ClassEntity> update(@PathVariable Integer id, @Valid @RequestBody AdminClassRequest request) {
-        return Result.success(classService.update(id, request));
+    public Result<ClassView> update(@PathVariable Integer id, @Valid @RequestBody AdminClassRequest request) {
+        return Result.success(ClassView.from(classService.update(id, request)));
     }
 
     @DeleteMapping("/{id}")

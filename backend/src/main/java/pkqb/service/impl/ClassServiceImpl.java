@@ -7,6 +7,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import pkqb.config.GlobalExceptionHandler.ResourceNotFoundException;
 import pkqb.mapper.ClassMapper;
+import pkqb.mapper.RubricMapper;
+import pkqb.pojo.entity.RubricEntity;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import org.springframework.web.util.HtmlUtils;
 import pkqb.mapper.UserMapper;
 import pkqb.pojo.dto.admin.AdminClassRequest;
 import pkqb.pojo.entity.ClassEntity;
@@ -24,6 +28,7 @@ import java.util.List;
 public class ClassServiceImpl implements ClassService {
 
     private final ClassMapper classMapper;
+    private final RubricMapper rubricMapper;
     private final UserMapper userMapper;
 
     @Override
@@ -65,6 +70,10 @@ public class ClassServiceImpl implements ClassService {
         }
         entity.setClassName(className);
         classMapper.updateById(entity);
+        // 同步兼容旧客户端的展示字段，归属和权限始终使用班级主键。
+        rubricMapper.update(null, new LambdaUpdateWrapper<RubricEntity>()
+                .eq(RubricEntity::getClassId, id)
+                .set(RubricEntity::getClassName, HtmlUtils.htmlEscape(className)));
         log.info("[班级管理] 修改班级: id={}, name={}", id, className);
         return entity;
     }
@@ -72,8 +81,7 @@ public class ClassServiceImpl implements ClassService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void delete(Integer id) {
-        ClassEntity entity = classMapper.selectById(id);
-        if (entity == null) {
+        if (classMapper.lockClass(id) == null) {
             throw new ResourceNotFoundException("班级不存在");
         }
         // 检查是否有未删除账号引用该班级（@TableLogic 自动过滤已删账号）
@@ -83,6 +91,7 @@ public class ClassServiceImpl implements ClassService {
         if (count > 0) {
             throw new IllegalArgumentException("该班级下仍有 " + count + " 个账号，无法删除");
         }
+        classMapper.cancelApplications(id);
         classMapper.deleteById(id);
         log.info("[班级管理] 删除班级: id={}", id);
     }

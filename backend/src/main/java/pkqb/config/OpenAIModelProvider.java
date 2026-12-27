@@ -110,9 +110,12 @@ public class OpenAIModelProvider implements ModelProvider {
         requestFactory.setConnectTimeout(Duration.ofSeconds(connectTimeoutSeconds));
         requestFactory.setReadTimeout(Duration.ofSeconds(readTimeoutSeconds));
 
+        // 兼容配置中已包含 /v1 的服务地址，避免重复拼出 /v1/v1。
+        String base = getBaseUrl().replaceFirst("/+$", "");
         return OpenAiApi.builder()
                 .apiKey(apiKey)
-                .baseUrl(getBaseUrl())
+                .baseUrl(base)
+                .completionsPath(base.endsWith("/v1") ? "/chat/completions" : "/v1/chat/completions")
                 .restClientBuilder(RestClient.builder().requestFactory(requestFactory))
                 .build();
     }

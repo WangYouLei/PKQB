@@ -10,7 +10,6 @@ import org.springframework.web.client.RestClient;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 /**
  * DashScope 重排序服务
@@ -67,17 +66,8 @@ public class DashScopeRerankService {
                     .map(Document::getText)
                     .toList();
 
-            Map<String, Object> requestBody = Map.of(
-                    "model", RERANK_MODEL,
-                    "input", Map.of(
-                            "query", query,
-                            "documents", docTexts
-                    ),
-                    "parameters", Map.of(
-                            "return_documents", false,
-                            "top_n", finalTopN
-                    )
-            );
+            var requestBody = new RerankRequest(RERANK_MODEL, new Input(query, docTexts),
+                    new Parameters(false, finalTopN));
 
             RerankResponse response = rerankClient.post()
                     .uri(RERANK_ENDPOINT)
@@ -101,9 +91,13 @@ public class DashScopeRerankService {
             double topScore = reranked.isEmpty() ? 0.0 : response.output().results().get(0).relevanceScore();
             log.info("[重排序] 成功，输入 {} 篇，输出 {} 篇，最高相关性分数: {}",
                     documents.size(), reranked.size(), topScore);
+            if (reranked.isEmpty()) {
+                log.warn("[重排序] 未返回有效下标，保留召回顺序");
+                return truncate(documents, finalTopN);
+            }
             return reranked;
         } catch (Exception e) {
-            log.warn("[重排序] 调用失败，返回原始顺序前 {} 篇: {}", finalTopN, e.getMessage());
+            log.warn("[重排序] 调用失败，返回原始顺序前 {} 篇: {}", finalTopN, e.getClass().getSimpleName());
             return truncate(documents, finalTopN);
         }
     }
@@ -113,16 +107,28 @@ public class DashScopeRerankService {
         return documents.size() > topN ? new ArrayList<>(documents.subList(0, topN)) : documents;
     }
 
-    // ---- DashScope 重排序响应结构 ----
+    /** 精排请求，model 为模型编码，input 为问题和可见片段，parameters 控制返回范围。 */
+    private record RerankRequest(String model, Input input, Parameters parameters) { }
+
+    /** query 为当前问题，documents 为通过权限检查的候选文本。 */
+    private record Input(String query, List<String> documents) { }
+
+    /** returnDocuments 表示是否回传原文，topN 表示精排保留篇数。 */
+    private record Parameters(@JsonProperty("return_documents") boolean returnDocuments,
+                              @JsonProperty("top_n") int topN) { }
+
+    /** 精排响应，output 包含排名，requestId 为供应商请求标识。 */
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record RerankResponse(Output output, Map<String, Object> usage, String requestId) {
+    public record RerankResponse(Output output, @JsonProperty("request_id") String requestId) {
     }
 
+    /** results 为精排后的位置及分数列表。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Output(List<RerankResult> results) {
     }
 
+    /** index 为候选列表中的下标，relevanceScore 为相关性分数。 */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record RerankResult(int index,
                                @JsonProperty("relevance_score") double relevanceScore) {

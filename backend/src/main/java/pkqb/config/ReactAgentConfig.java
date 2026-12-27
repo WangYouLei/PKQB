@@ -4,28 +4,21 @@ import com.alibaba.cloud.ai.graph.agent.ReactAgent;
 import com.alibaba.cloud.ai.graph.agent.hook.modelcalllimit.ModelCallLimitHook;
 import com.alibaba.cloud.ai.graph.agent.hook.summarization.SummarizationHook;
 import com.alibaba.cloud.ai.graph.checkpoint.savers.MemorySaver;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ChatModel;
-import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import pkqb.service.DashScopeRerankService;
-import pkqb.service.RagDataIsolationService;
-
-import lombok.extern.slf4j.Slf4j;
+import pkqb.knowledge.KnowledgeRetrieval;
 
 @Slf4j
 @Configuration
 public class ReactAgentConfig {
 
-    private final VectorStore vectorStore;
-    private final DashScopeRerankService rerankService;
-    private final RagDataIsolationService dataIsolationService;
+    private final KnowledgeRetrieval retrieval;
 
-    public ReactAgentConfig(VectorStore vectorStore, DashScopeRerankService rerankService,
-                            RagDataIsolationService dataIsolationService) {
-        this.vectorStore = vectorStore;
-        this.rerankService = rerankService;
-        this.dataIsolationService = dataIsolationService;
+    /** 平台知识库与个人模型共用相同的检索与权限检查。 */
+    public ReactAgentConfig(KnowledgeRetrieval retrieval) {
+        this.retrieval = retrieval;
     }
 
     @Bean
@@ -43,7 +36,7 @@ public class ReactAgentConfig {
     }
 
     @Bean
-    public MemorySaver memorySaver() {
+    public TtlMemorySaver memorySaver() {
         // 使用带TTL淘汰的子类：官方MemorySaver的checkpoint永久驻留堆内，配合AgentSessionCleaner定期清理
         log.info("[MemorySaver] 创建 TtlMemorySaver（支持空闲会话淘汰）");
         return new TtlMemorySaver();
@@ -66,7 +59,7 @@ public class ReactAgentConfig {
                 .name("rag_agent")
                 .model(chatModel)
                 .systemPrompt(AiConstants.RAG_SYSTEM_PROMPT)
-                .hooks(new RagAgentHook(vectorStore, rerankService, dataIsolationService),summarizationHook, modelCallLimitHook)
+                .hooks(new RagAgentHook(retrieval),summarizationHook, modelCallLimitHook)
                 .saver(memorySaver)
                 .interceptors(new RAGContextInterceptor())
                 .build();

@@ -128,7 +128,9 @@
         
         // 页面加载时检查保存的主题
         window.onload = function() {
-            const savedTheme = localStorage.getItem('theme');
+            // 沙箱预览、受限存储环境及部分本地文件不开放 localStorage。
+            let savedTheme;
+            try { savedTheme = localStorage.getItem('theme'); } catch { return; }
             if (savedTheme === 'dark') {
                 isDarkMode = true;
                 document.body.classList.add('dark');
@@ -141,7 +143,7 @@
             isDarkMode = !isDarkMode;
             document.body.classList.toggle('dark');
             document.getElementById('themeBtn').textContent = isDarkMode ? '☀️' : '🌙';
-            localStorage.setItem('theme', isDarkMode ? 'dark' : 'light');
+            try { localStorage.setItem('theme', isDarkMode ? 'dark' : 'light'); } catch { /* 本页仍可切换主题 */ }
         }
         
         function switchMode(mode) {
@@ -158,15 +160,15 @@
                     const answer = item.getAttribute('data-answer');
                     const options = item.querySelectorAll('.option');
                     // 多选题答案格式为 "A,B,C"，需拆分后逐个匹配
-                    const correctAnswers = answer.split(/[,，\s]+/).map(s => s.trim()).filter(s => s);
+                    const correctAnswers = answerKeys(answer);
                     options.forEach(opt => {
-                        const optText = opt.textContent.trim();
-                        if (correctAnswers.some(ans => optText.startsWith(ans))) {
+                        if (correctAnswers.includes(opt.dataset.option)) {
                             opt.classList.add('correct');
                         }
                     });
                 });
             } else {
+                document.querySelectorAll('.question-item').forEach(el => delete el.dataset.graded);
                 document.querySelectorAll('.answer').forEach(el => el.classList.remove('show'));
                 document.querySelectorAll('.explanation').forEach(el => el.classList.remove('show'));
                 document.querySelectorAll('.option').forEach(el => {
@@ -177,7 +179,12 @@
             }
         }
         
-        function selectOption(element, optionText) {
+        function answerKeys(answer) {
+            const keys = (answer || '').toUpperCase().replace(/[,，、\s]+/g, '');
+            return /^[A-Z]+$/.test(keys) ? [...new Set(keys)] : [];
+        }
+
+        function selectOption(element) {
             if (currentMode !== 'quiz') return;
             
             const questionItem = element.closest('.question-item');
@@ -186,7 +193,7 @@
             const answerEl = questionItem.querySelector('.answer');
             const explanationEl = questionItem.querySelector('.explanation');
             
-            if (answerEl && answerEl.classList.contains('show')) return;
+            if (!answerEl || answerEl.classList.contains('show') || questionItem.dataset.graded) return;
             
             // 多选题：toggle 选项，不自动判断，需点击确认按钮
             if (questionType === 'multiple_choice') {
@@ -197,26 +204,28 @@
                 return;
             }
 
+            questionItem.dataset.graded = '1';
             // 单选题：点击即判断
             options.forEach(opt => opt.classList.remove('selected', 'correct', 'incorrect'));
             element.classList.add('selected');
             
             if (answerEl) {
                 const answer = questionItem.getAttribute('data-answer');
-                const isCorrect = optionText.trim().startsWith(answer);
+                const isCorrect = element.dataset.option === answer.trim().toUpperCase();
                 
                 if (isCorrect) {
                     element.classList.add('correct');
                 } else {
                     element.classList.add('incorrect');
                     options.forEach(opt => {
-                        if (opt.textContent.trim().startsWith(answer)) {
+                        if (opt.dataset.option === answer.trim().toUpperCase()) {
                             opt.classList.add('correct');
                         }
                     });
                 }
                 
                 setTimeout(() => {
+                    if (!questionItem.dataset.graded) return;
                     answerEl.classList.add('show');
                     if (explanationEl) explanationEl.classList.add('show');
                 }, 400);
@@ -230,15 +239,14 @@
             const options = questionItem.querySelectorAll('.option');
             const answer = questionItem.getAttribute('data-answer');
 
-            if (answerEl && answerEl.classList.contains('show')) return;
+            if (!answerEl || answerEl.classList.contains('show') || questionItem.dataset.graded) return;
 
-            // 多选题答案格式为 "A,B,C"
-            const correctAnswers = answer.split(/[,，\s]+/).map(s => s.trim()).filter(s => s);
+            questionItem.dataset.graded = '1';
+            const correctAnswers = answerKeys(answer);
 
             options.forEach(opt => {
-                const optText = opt.textContent.trim();
                 const isSelected = opt.classList.contains('selected');
-                const isCorrect = correctAnswers.some(ans => optText.startsWith(ans));
+                const isCorrect = correctAnswers.includes(opt.dataset.option);
 
                 opt.classList.remove('selected');
                 if (isCorrect) {
@@ -250,6 +258,7 @@
 
             if (answerEl) {
                 setTimeout(() => {
+                    if (!questionItem.dataset.graded) return;
                     answerEl.classList.add('show');
                     if (explanationEl) explanationEl.classList.add('show');
                     const submitBtn = questionItem.querySelector('.submit-btn');

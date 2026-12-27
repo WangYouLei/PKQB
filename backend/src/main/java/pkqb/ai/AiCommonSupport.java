@@ -1,48 +1,19 @@
-package pkqb.service.impl;
+package pkqb.ai;
 
 import pkqb.pojo.dto.AiRubric;
 import pkqb.util.LatexMathCleaner;
 
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.ThreadPoolExecutor;
 
-/**
- * AI 链路共享基础设施（包内可见，非 Spring 组件）：
- * 视觉解析（RubricVisionParser）、AI 解题（AiQuestionSolver）与主服务（SpringAiAlibabaServiceImpl）
- * 共用的线程池与静态工具方法。线程池等静态可变状态在本类中只存在一份，
- * 生命周期由 SpringAiAlibabaServiceImpl 容器销毁时统一关闭。
- */
-final class AiCommonSupport {
+/** 解析、解题共用的无状态校验和数学公式清理工具。 */
+public final class AiCommonSupport {
 
+    /** 仅提供静态方法，禁止实例化。 */
     private AiCommonSupport() {
     }
 
-    static final ExecutorService AI_EXECUTOR = new ThreadPoolExecutor(
-            6, 6, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
-            new java.util.concurrent.LinkedBlockingQueue<>(100),
-            r -> {
-                Thread t = new Thread(r, "ai-executor-" + System.currentTimeMillis());
-                t.setDaemon(true);
-                return t;
-            },
-            new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy()
-    );
-
-    /** 供 SpringAiAlibabaServiceImpl 在容器销毁时关闭共享线程池 */
-    static void shutdownAiExecutor() {
-        AI_EXECUTOR.shutdown();
-        try {
-            if (!AI_EXECUTOR.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS)) {
-                AI_EXECUTOR.shutdownNow();
-            }
-        } catch (InterruptedException e) {
-            AI_EXECUTOR.shutdownNow();
-            Thread.currentThread().interrupt();
-        }
-    }
-
-    static boolean isApiKeyOrModelError(Throwable e) {
+    /** 识别凭据或模型配置错误，避免同一配置重复请求。 */
+    public static boolean isApiKeyOrModelError(Throwable e) {
         if (e == null) return false;
         String message = e.getMessage();
         if (message == null) {
@@ -65,9 +36,9 @@ final class AiCommonSupport {
     }
 
     /**
-     * 将AI返回题目中残留的LaTeX数学语法转换为Unicode符号，避免前端纯文本展示出现乱码
+     * 原地统一题干、答案、选项和计算步骤的换行符，保留 LaTeX 结构供展示层渲染。
      */
-    static void sanitizeRubricMath(List<AiRubric> rubrics) {
+    public static void sanitizeRubricMath(List<AiRubric> rubrics) {
         if (rubrics == null) {
             return;
         }

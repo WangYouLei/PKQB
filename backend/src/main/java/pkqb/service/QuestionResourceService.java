@@ -11,6 +11,8 @@ import pkqb.pojo.entity.QuestionResourceEntity;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Objects;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -21,6 +23,44 @@ public class QuestionResourceService {
 
     private final QuestionResourceMapper questionResourceMapper;
 
+    /**
+     * 在试卷写事务内按类型、标签及地址匹配原资源，保留未改动图片的主键。
+     * @param questionId 已校验归属的题目主键
+     * @param old 当前有效图片
+     * @param submitted 编辑后的图片顺序，空列表清除全部
+     */
+    public void syncResources(Long questionId, List<QuestionResourceEntity> old, List<QuestionResourceEntity> submitted) {
+        List<QuestionResourceEntity> unused = new ArrayList<>(old);
+        int position = 0;
+        for (QuestionResourceEntity image : submitted) {
+            QuestionResourceEntity existing = unused.stream().filter(item ->
+                    Objects.equals(item.getUrl(), image.getUrl()) && Objects.equals(item.getType(), image.getType())
+                    && Objects.equals(item.getLabel(), image.getLabel())).findFirst().orElse(null);
+            if (existing == null) {
+                saveResource(questionId, image.getType(), image.getLabel(), image.getUrl(), image.getMimeType(), position);
+            } else {
+                unused.remove(existing);
+                if (!Objects.equals(existing.getSortOrder(), position)
+                        || image.getMimeType() != null && !Objects.equals(image.getMimeType(), existing.getMimeType())) {
+                    existing.setSortOrder(position);
+                    if (image.getMimeType() != null) {
+                        existing.setMimeType(image.getMimeType());
+                    }
+                    existing.setUpdateTime(LocalDateTime.now());
+                    questionResourceMapper.updateById(existing);
+                }
+            }
+            position++;
+        }
+        // 编辑时真正移除的图片不再参与错题本查图，整题删除仍走软删除保留历史图片。
+        if (!unused.isEmpty()) {
+            questionResourceMapper.delete(new LambdaQueryWrapper<QuestionResourceEntity>()
+                    .eq(QuestionResourceEntity::getQuestionId, questionId)
+                    .in(QuestionResourceEntity::getId, unused.stream().map(QuestionResourceEntity::getId).toList()));
+        }
+    }
+
+    /** 为指定题目新增一项有效资源，并保存其显示顺序。 */
     public void saveResource(Long questionId, String type, String label, String url, String mimeType, int sortOrder) {
         QuestionResourceEntity entity = new QuestionResourceEntity();
         entity.setQuestionId(questionId);

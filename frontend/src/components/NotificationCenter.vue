@@ -8,7 +8,7 @@
       <span class="link-text">通知</span>
       <span class="sidebar-badge" v-if="unreadCount > 0">{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
     </a>
-    <button v-else class="bell-btn" @click.stop="togglePanel" title="通知">
+    <button v-else class="bell-btn" @click.stop="togglePanel" title="通知" aria-label="通知中心" :aria-expanded="showPanel">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
         <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
@@ -18,13 +18,14 @@
 
     <Teleport to="body">
       <div class="notification-overlay" v-if="showPanel" @click="showPanel = false"></div>
-      <div class="notification-drawer" :class="{ open: showPanel }" @click.stop>
+      <div class="notification-drawer" :class="{ open: showPanel }" :inert="!showPanel || !!selectedNotification"
+        role="dialog" aria-label="通知中心" @keydown.esc="showPanel = false" @click.stop>
         <div class="drawer-header">
           <span class="drawer-title">通知中心</span>
           <div class="drawer-header-actions">
             <button class="read-all-btn" @click="handleMarkAllRead" v-if="unreadCount > 0">全部已读</button>
             <button class="clear-btn" @click="handleClear" v-if="notifications.length > 0">清空</button>
-            <button class="close-btn" @click="showPanel = false">
+            <button ref="closeButton" class="close-btn" aria-label="关闭通知中心" @click="showPanel = false">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <line x1="18" y1="6" x2="6" y2="18"/>
                 <line x1="6" y1="6" x2="18" y2="18"/>
@@ -43,6 +44,7 @@
             :key="n.id"
             class="notification-item"
             :class="{ unread: !n.isRead }"
+            tabindex="0" @keydown.enter.self.prevent="handleClick(n)" @keydown.space.self.prevent="handleClick(n)"
             @click="handleClick(n)"
           >
             <div class="notification-item-header">
@@ -61,7 +63,8 @@
       </div>
 
       <!-- 全屏通知详情 -->
-      <div class="notification-fullscreen" v-if="selectedNotification" @click.self.stop="selectedNotification = null">
+      <div class="notification-fullscreen" v-if="selectedNotification" role="dialog" aria-label="通知详情"
+        @keydown.esc="selectedNotification = null" @click.self.stop="selectedNotification = null">
         <div class="fullscreen-card">
           <div class="fullscreen-header">
             <h2 class="fullscreen-title">{{ selectedNotification.title }}</h2>
@@ -71,7 +74,7 @@
                 <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
               </svg>
             </button>
-            <button class="fullscreen-close-btn" @click="selectedNotification = null" title="关闭">
+            <button ref="detailClose" class="fullscreen-close-btn" @click="selectedNotification = null" title="关闭">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <line x1="18" y1="6" x2="6" y2="18"/>
                 <line x1="6" y1="6" x2="18" y2="18"/>
@@ -79,7 +82,10 @@
             </button>
           </div>
           <div class="fullscreen-message">{{ selectedNotification.message }}</div>
-          <div class="fullscreen-time">{{ formatTime(selectedNotification.createTime) }}</div>
+          <button v-if="selectedNotification.taskId" class="btn btn-secondary" @click="openTask(selectedNotification)">
+          查看关联任务
+        </button>
+        <div class="fullscreen-time">{{ formatTime(selectedNotification.createTime) }}</div>
         </div>
       </div>
     </Teleport>
@@ -87,8 +93,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useWebSocket } from '@/composables/useWebSocket'
+import { ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { useNotifications } from '@/composables/useNotifications'
 import type { NotificationItem } from '@/types'
 
 defineProps<{
@@ -96,13 +103,32 @@ defineProps<{
   isCollapsed?: boolean
 }>()
 
-const { notifications, unreadCount, markAsRead, markAllRead, deleteNotification, clearNotifications } = useWebSocket()
+const { notifications, unreadCount, refresh, markAsRead, markAllRead, deleteNotification, clearNotifications } = useNotifications()
 const showPanel = ref(false)
 const selectedNotification = ref<NotificationItem | null>(null)
 
+const closeButton = ref<HTMLButtonElement>()
+const detailClose = ref<HTMLButtonElement>()
+let trigger: HTMLElement | undefined
+watch(showPanel, open => (open ? closeButton.value : trigger)?.focus(), { flush: 'post' })
+watch(selectedNotification, item => {
+  if (showPanel.value) (item ? detailClose.value : closeButton.value)?.focus()
+}, { flush: 'post' })
+
 function togglePanel(e: Event) {
+  if (e.currentTarget instanceof HTMLElement) trigger = e.currentTarget
   e.stopPropagation()
   showPanel.value = !showPanel.value
+  if (showPanel.value) void refresh()
+}
+
+const router = useRouter()
+function openTask(item: NotificationItem) {
+  if (!item.taskId) return
+  const name = item.type.startsWith('RUBRIC_PARSE_') ? 'RubricUpload' : 'KBUpload'
+  selectedNotification.value = null
+  showPanel.value = false
+  void router.push({ name, query: { task: item.taskId } })
 }
 
 function handleClick(n: NotificationItem) {
@@ -120,9 +146,9 @@ function handleDelete(id: number) {
   deleteNotification(id)
 }
 
-function handleDeleteFullscreen() {
-  if (selectedNotification.value) {
-    deleteNotification(selectedNotification.value.id)
+async function handleDeleteFullscreen() {
+  const target = selectedNotification.value
+  if (target && await deleteNotification(target.id) && selectedNotification.value?.id === target.id) {
     selectedNotification.value = null
   }
 }
@@ -283,11 +309,16 @@ function formatTime(timestamp: string): string {
   display: flex;
   flex-direction: column;
   transform: translateX(100%);
-  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform .25s ease, visibility 0s .25s;
 }
 
 .notification-drawer.open {
   transform: translateX(0);
+  visibility: visible;
+  pointer-events: auto;
+  transition-delay: 0s;
 }
 
 .drawer-header {

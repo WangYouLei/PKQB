@@ -7,20 +7,12 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.util.HtmlUtils;
 import pkqb.common.Result;
-import pkqb.config.ReactAgentFactory;
-import pkqb.enums.ApiKeyMode;
 import pkqb.enums.ModelChannel;
 import pkqb.enums.ModelType;
+import pkqb.pojo.dto.ApiKeyStatusResponse;
 import pkqb.pojo.dto.SaveApiKeyRequest;
-import pkqb.pojo.entity.ModelsEntity;
-import pkqb.pojo.dto.ModelValidationResult;
 import pkqb.service.UserApiKeyService;
-
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 
 @RestController
 @Slf4j
@@ -29,13 +21,9 @@ import java.util.Map;
 public class UserApiKeyController {
 
     private final UserApiKeyService userApiKeyService;
-    private final ReactAgentFactory reactAgentFactory;
-
-    // 状态查询已聚合到 UserApiKeyService.getApiKeyStatusView，不再需要注入 RateLimitService
-    public UserApiKeyController(UserApiKeyService userApiKeyService,
-                                ReactAgentFactory reactAgentFactory) {
+    /** 模型配置、校验及缓存失效由配置服务统一管理。 */
+    public UserApiKeyController(UserApiKeyService userApiKeyService) {
         this.userApiKeyService = userApiKeyService;
-        this.reactAgentFactory = reactAgentFactory;
     }
 
     @PostMapping
@@ -56,44 +44,50 @@ public class UserApiKeyController {
         }
         try {
             userApiKeyService.saveApiKey(userId, channel, apiKey);
-            reactAgentFactory.clearUserCache(userId);
             return Result.success(channel.getDescription() + " API Key 保存成功");
+        } catch (IllegalArgumentException e) {
+            return Result.error(400, e.getMessage());
         } catch (Exception e) {
-            log.error("[API Key管理] 保存 API Key 失败: {}", e.getMessage());
-            return Result.error("保存 API Key 失败: " + e.getMessage());
+            log.error("[API Key管理] 保存 API Key 失败: {}", e.getClass().getSimpleName());
+            return Result.error("保存 API Key 失败，请稍后重试");
         }
     }
 
     @DeleteMapping
-    @Operation(summary = "删除 API Key", description = "删除指定渠道的 API Key；不传渠道时删除全部渠道")
+    @Operation(summary = "删除 API Key", description = "删除指定渠道及其模型，删除全部须显式传入 all=true")
     public Result<String> deleteApiKey(
             HttpServletRequest httpRequest,
-            @Parameter(description = "模型渠道，不传则删除全部") @RequestParam(required = false) String channel) {
+            @Parameter(description = "模型渠道") @RequestParam(required = false) String channel,
+            @Parameter(description = "是否明确删除所有渠道和关联模型") @RequestParam(defaultValue = "false") boolean all) {
         Long userId = (Long) httpRequest.getAttribute("userId");
         if (userId == null) {
             return Result.error(401, "未登录或登录已过期");
         }
         try {
-            if (channel == null || channel.trim().isEmpty()) {
+            if (all && channel != null && !channel.isBlank()) {
+                return Result.error(400, "删除全部时不能同时指定渠道");
+            }
+            if (!all && (channel == null || channel.isBlank())) {
+                return Result.error(400, "请选择要删除的渠道");
+            }
+            if (all) {
                 userApiKeyService.deleteApiKey(userId);
-                reactAgentFactory.clearUserCache(userId);
                 return Result.success("所有 API Key 已删除，将使用平台 API Key");
             }
             ModelChannel modelChannel = resolveChannel(channel);
             userApiKeyService.deleteApiKey(userId, modelChannel);
-            reactAgentFactory.clearUserCache(userId);
             return Result.success(modelChannel.getDescription() + " API Key 已删除，该渠道下的模型同时删除");
         } catch (IllegalArgumentException e) {
             return Result.error(400, e.getMessage());
         } catch (Exception e) {
-            log.error("[API Key管理] 删除 API Key 失败: {}", e.getMessage());
-            return Result.error("删除 API Key 失败: " + e.getMessage());
+            log.error("[API Key管理] 删除 API Key 失败: {}", e.getClass().getSimpleName());
+            return Result.error("删除 API Key 失败，请稍后重试");
         }
     }
 
     @GetMapping("/status")
     @Operation(summary = "获取 API Key 状态", description = "获取用户当前的 API Key 配置状态")
-    public Result<Map<String, Object>> getApiKeyStatus(HttpServletRequest httpRequest) {
+    public Result<ApiKeyStatusResponse> getApiKeyStatus(HttpServletRequest httpRequest) {
         Long userId = (Long) httpRequest.getAttribute("userId");
         if (userId == null) {
             return Result.error(401, "未登录或登录已过期");
@@ -113,80 +107,17 @@ public class UserApiKeyController {
         if (userId == null) {
             return Result.error(401, "未登录或登录已过期");
         }
-        if (modelName == null || modelName.trim().isEmpty()) {
-            return Result.error(400, "模型名称不能为空");
-        }
-
-        // Bug 6: 校验模型名称长度
-        if (modelName.trim().length() > 100) {
-            return Result.error(400, "模型名称长度不能超过100个字符");
-        }
-
-        // Bug 4: XSS防护 - 转义HTML特殊字符
-        String safeModelName = HtmlUtils.htmlEscape(modelName.trim());
-
-        if (!userApiKeyService.hasUserOwnApiKey(userId)) {
-            return Result.error(400, "请先保存 API Key 后再设置模型");
-        }
-
-        // 校验 modelType 是否合法
-        ModelType type;
         try {
-            type = ModelType.fromCode(modelType);
-        } catch (IllegalArgumentException e) {
-            return Result.error(400, "无效的模型类型: " + modelType);
-        }
-
-        // 解析渠道，默认 dashscope
-        ModelChannel channel;
-        try {
-            channel = resolveChannel(modelChannel);
+            ModelType type = ModelType.fromCode(modelType);
+            userApiKeyService.addUserModel(userId, modelName, type, resolveChannel(modelChannel));
+            return Result.success(type.getDescription() + "添加成功");
+        } catch (java.util.ConcurrentModificationException e) {
+            return Result.error(409, e.getMessage());
         } catch (IllegalArgumentException e) {
             return Result.error(400, e.getMessage());
-        }
-
-        // 每个模型必须使用对应渠道的 Key
-        if (!userApiKeyService.hasUserOwnApiKey(userId, channel)) {
-            return Result.error(400, "请先配置 " + channel.getDescription() + " 渠道的 API Key 后再添加该渠道模型");
-        }
-
-        // 按类型检查数量限制
-        if (!userApiKeyService.canAddModel(userId, type)) {
-            return Result.error(400, type.getDescription() + "已达到最大数量限制（" + type.getMaxCount() + "个）");
-        }
-
-        String apiKey = userApiKeyService.getPlainApiKey(userId, channel);
-        ModelValidationResult validationResult = userApiKeyService.validateModel(apiKey, safeModelName, type.getCode(), channel);
-        if (!validationResult.isSuccess()) {
-            log.warn("[模型管理] 模型验证失败: userId={}, modelName={}, channel={}, error={}",
-                    userId, safeModelName, channel, validationResult.error());
-            return Result.error(400, validationResult.error());
-        }
-
-        try {
-            ModelsEntity model = new ModelsEntity();
-            model.setUserId(userId);
-            model.setModelName(safeModelName);
-            model.setModelType(type.getCode());
-            model.setModelChannel(channel.getCode());
-            // 保存探测到的调用配置（端点、思考模式）
-            model.setMultiModel(validationResult.multiModel());
-            model.setEnableThinking(validationResult.enableThinking());
-
-            // 如果用户没有任何模型，强制设为主模型
-            List<ModelsEntity> existingModels = userApiKeyService.getUserModels(userId);
-            if (existingModels == null || existingModels.isEmpty()) {
-                model.setModelType(ModelType.MAIN.getCode());
-            }
-
-            userApiKeyService.saveUserModel(model);
-            reactAgentFactory.clearUserCache(userId);
-
-            log.info("[模型管理] 用户 {} 添加{}成功: {}, 渠道: {}", userId, type.getDescription(), safeModelName, channel);
-            return Result.success(type.getDescription() + "添加成功");
         } catch (Exception e) {
-            log.error("[模型管理] 添加模型失败: {}", e.getMessage());
-            return Result.error("添加模型失败: " + e.getMessage());
+            log.error("[模型管理] 添加模型失败: {}", e.getClass().getSimpleName());
+            return Result.error("添加模型失败，请稍后重试");
         }
     }
 
@@ -201,13 +132,12 @@ public class UserApiKeyController {
         }
         try {
             userApiKeyService.deleteUserModel(modelId, userId);
-            reactAgentFactory.clearUserCache(userId);
             return Result.success("模型删除成功");
         } catch (IllegalArgumentException e) {
             return Result.error(400, e.getMessage());
         } catch (Exception e) {
-            log.error("[模型管理] 删除模型失败: {}", e.getMessage());
-            return Result.error("删除模型失败: " + e.getMessage());
+            log.error("[模型管理] 删除模型失败: {}", e.getClass().getSimpleName());
+            return Result.error("删除模型失败，请稍后重试");
         }
     }
 
@@ -222,37 +152,17 @@ public class UserApiKeyController {
         if (userId == null) {
             return Result.error(401, "未登录或登录已过期");
         }
-        if (modelName == null || modelName.trim().isEmpty()) {
-            return Result.error(400, "模型名称不能为空");
-        }
-
-        // 校验模型名称长度
-        if (modelName.trim().length() > 100) {
-            return Result.error(400, "模型名称长度不能超过100个字符");
-        }
-
-        // XSS防护 - 转义HTML特殊字符
-        String safeModelName = HtmlUtils.htmlEscape(modelName.trim());
-
-        // 解析渠道：不传则保持原渠道；传了非法值直接拒绝，避免静默回退到默认渠道
-        ModelChannel channel = null;
         try {
-            if (modelChannel != null && !modelChannel.trim().isEmpty()) {
-                channel = resolveChannel(modelChannel);
-            }
-        } catch (IllegalArgumentException e) {
-            return Result.error(400, e.getMessage());
-        }
-
-        try {
-            userApiKeyService.updateUserModel(modelId, userId, safeModelName, channel);
-            reactAgentFactory.clearUserCache(userId);
+            ModelChannel channel = modelChannel == null || modelChannel.isBlank() ? null : resolveChannel(modelChannel);
+            userApiKeyService.updateUserModel(modelId, userId, modelName, channel);
             return Result.success("模型修改成功");
+        } catch (java.util.ConcurrentModificationException e) {
+            return Result.error(409, e.getMessage());
         } catch (IllegalArgumentException e) {
             return Result.error(400, e.getMessage());
         } catch (Exception e) {
-            log.error("[模型管理] 修改模型失败: {}", e.getMessage());
-            return Result.error("修改模型失败: " + e.getMessage());
+            log.error("[模型管理] 修改模型失败: {}", e.getClass().getSimpleName());
+            return Result.error("修改模型失败，请稍后重试");
         }
     }
 
@@ -267,13 +177,12 @@ public class UserApiKeyController {
         }
         try {
             userApiKeyService.setMainModel(modelId, userId);
-            reactAgentFactory.clearUserCache(userId);
             return Result.success("主模型设置成功");
         } catch (IllegalArgumentException e) {
             return Result.error(400, e.getMessage());
         } catch (Exception e) {
-            log.error("[模型管理] 设置主模型失败: {}", e.getMessage());
-            return Result.error("设置主模型失败: " + e.getMessage());
+            log.error("[模型管理] 设置主模型失败: {}", e.getClass().getSimpleName());
+            return Result.error("设置主模型失败，请稍后重试");
         }
     }
 

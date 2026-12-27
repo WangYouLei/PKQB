@@ -1,6 +1,5 @@
 package pkqb.service.impl;
 
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
@@ -8,10 +7,7 @@ import pkqb.common.Result;
 import pkqb.service.RateLimitService;
 import pkqb.service.UserApiKeyService;
 
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
+import java.time.ZonedDateTime;
 import java.util.Collections;
 
 /**
@@ -19,13 +15,11 @@ import java.util.Collections;
  * 基于Redis实现用户AI功能调用次数限制
  */
 @Service
-@Slf4j
 public class RateLimitServiceImpl implements RateLimitService {
 
     private final StringRedisTemplate stringRedisTemplate;
     private final UserApiKeyService userApiKeyService;
 
-    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final String KEY_PREFIX = "rate_limit:";
 
     /**
@@ -75,16 +69,22 @@ public class RateLimitServiceImpl implements RateLimitService {
         if (!shouldRateLimit(userId)) {
             return null;
         }
-        String key = buildKey(userId, feature);
-        long secondsUntilMidnight = getSecondsUntilMidnight();
+        return checkPlatformLimit(userId, feature, limit);
+    }
+
+    /** 原子检查并扣减一次平台额度，无法确认扣减时不放行。 */
+    @Override
+    public Result<?> checkPlatformLimit(Long userId, String feature, int limit) {
+        DailyQuota quota = quota(userId, feature, ZonedDateTime.now());
         Long result = stringRedisTemplate.execute(
                 checkAndIncrementScript,
-                Collections.singletonList(key),
+                Collections.singletonList(quota.key()),
                 String.valueOf(limit),
-                String.valueOf(secondsUntilMidnight)
+                String.valueOf(quota.ttlSeconds())
         );
-        if (result != null && result == -1) {
-            return Result.error("今日使用次数已达上限(" + limit + "次)，请明天再试");
+        if (result == null) return Result.error(503, "额度检查暂不可用，请稍后重试");
+        if (result == -1) {
+            return Result.error(429, "今日使用次数已达上限(" + limit + "次)，请明天再试");
         }
         return null;
     }
@@ -94,18 +94,17 @@ public class RateLimitServiceImpl implements RateLimitService {
         if (!shouldRateLimit(userId)) {
             return;
         }
-        String key = buildKey(userId, feature);
-        long secondsUntilMidnight = getSecondsUntilMidnight();
+        DailyQuota quota = quota(userId, feature, ZonedDateTime.now());
         stringRedisTemplate.execute(
                 incrementAndExpireScript,
-                Collections.singletonList(key),
-                String.valueOf(secondsUntilMidnight)
+                Collections.singletonList(quota.key()),
+                String.valueOf(quota.ttlSeconds())
         );
     }
 
     @Override
     public Long getTodayUsage(Long userId, String feature) {
-        String key = buildKey(userId, feature);
+        String key = quota(userId, feature, ZonedDateTime.now()).key();
         String value = stringRedisTemplate.opsForValue().get(key);
         if (value == null) {
             return 0L;
@@ -119,20 +118,21 @@ public class RateLimitServiceImpl implements RateLimitService {
 
     @Override
     public boolean shouldRateLimit(Long userId) {
-        return !userApiKeyService.hasUserOwnApiKey(userId);
+        return userApiKeyService.getApiKeyMode(userId) == pkqb.enums.ApiKeyMode.LOCAL;
     }
 
-    private String buildKey(Long userId, String feature) {
-        String today = LocalDate.now().format(DATE_FORMATTER);
-        return KEY_PREFIX + feature + ":" + userId + ":" + today;
-    }
+    /**
+     * 当天计数所需的 Redis 参数。
+     * @param key 用户、功能和业务日期组成的计数键，沿用原格式
+     * @param ttlSeconds 到下一个本地自然日的秒数，至少一秒
+     */
+    record DailyQuota(String key, long ttlSeconds) { }
 
-    private long getSecondsUntilMidnight() {
-        LocalDate now = LocalDate.now();
-        LocalDateTime nowDateTime = LocalDateTime.now();
-        LocalDateTime midnight = now.plusDays(1).atStartOfDay();
-        ZoneId zone = ZoneId.systemDefault();
-        long seconds = midnight.atZone(zone).toEpochSecond() - nowDateTime.atZone(zone).toEpochSecond();
-        return seconds;
+    /** 从同一个时间点生成计数键和过期秒数，避免午夜跨日时向 Redis 提交零秒过期时间。 */
+    static DailyQuota quota(Long userId, String feature, ZonedDateTime now) {
+        var date = now.toLocalDate();
+        long next = date.plusDays(1).atStartOfDay(now.getZone()).toEpochSecond();
+        String key = KEY_PREFIX + feature + ":" + userId + ":" + date;
+        return new DailyQuota(key, Math.max(1L, next - now.toEpochSecond()));
     }
 }

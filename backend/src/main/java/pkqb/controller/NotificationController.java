@@ -8,9 +8,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import pkqb.auth.LoginSessions;
 import pkqb.common.Result;
 import pkqb.config.NotificationSseManager;
-import pkqb.pojo.entity.NotificationEntity;
+import pkqb.pojo.vo.NotificationView;
 import pkqb.service.NotificationService;
 
 import java.util.List;
@@ -29,24 +30,24 @@ public class NotificationController {
     public SseEmitter subscribe(HttpServletRequest request, HttpServletResponse response) {
         // 禁用 Nginx 等反向代理的响应缓冲，否则事件流会被缓冲导致通知延迟
         response.setHeader("X-Accel-Buffering", "no");
-        Long userId = (Long) request.getAttribute("userId");
-        return sseManager.register(userId);
+        var identity = (LoginSessions.Identity) request.getAttribute(LoginSessions.ATTRIBUTE);
+        return sseManager.register(identity);
     }
 
     @GetMapping("/list")
     @Operation(summary = "获取通知列表", description = "获取当前用户的通知列表")
-    public Result<List<NotificationEntity>> getNotifications(HttpServletRequest request) {
+    public Result<List<NotificationView>> getNotifications(HttpServletRequest request) {
         Long userId = (Long) request.getAttribute("userId");
         if (userId == null) {
             return Result.error("未登录或登录已过期");
         }
-        List<NotificationEntity> list = notificationService.getNotifications(userId);
+        List<NotificationView> list = notificationService.getNotifications(userId).stream().map(NotificationView::from).toList();
         return Result.success(list);
     }
 
     @PutMapping("/read/{id}")
     @Operation(summary = "标记已读", description = "标记指定通知为已读")
-    public Result<?> markAsRead(@PathVariable Long id, HttpServletRequest request) {
+    public Result<String> markAsRead(@PathVariable Long id, HttpServletRequest request) {
         Long userId = (Long) request.getAttribute("userId");
         if (userId == null) {
             return Result.error("未登录或登录已过期");
@@ -57,7 +58,7 @@ public class NotificationController {
 
     @PutMapping("/read-all")
     @Operation(summary = "全部已读", description = "标记当前用户所有通知为已读")
-    public Result<?> markAllAsRead(HttpServletRequest request) {
+    public Result<String> markAllAsRead(HttpServletRequest request) {
         Long userId = (Long) request.getAttribute("userId");
         if (userId == null) {
             return Result.error("未登录或登录已过期");
@@ -68,7 +69,7 @@ public class NotificationController {
 
     @DeleteMapping("/{id}")
     @Operation(summary = "删除通知", description = "删除指定通知")
-    public Result<?> deleteNotification(@PathVariable Long id, HttpServletRequest request) {
+    public Result<String> deleteNotification(@PathVariable Long id, HttpServletRequest request) {
         Long userId = (Long) request.getAttribute("userId");
         if (userId == null) {
             return Result.error("未登录或登录已过期");
@@ -79,7 +80,7 @@ public class NotificationController {
 
     @PostMapping("/clear")
     @Operation(summary = "清空通知", description = "清空当前用户所有通知")
-    public Result<?> clearAll(HttpServletRequest request) {
+    public Result<String> clearAll(HttpServletRequest request) {
         Long userId = (Long) request.getAttribute("userId");
         if (userId == null) {
             return Result.error("未登录或登录已过期");

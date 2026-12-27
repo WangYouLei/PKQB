@@ -1,6 +1,5 @@
 package pkqb.service.strategy.impl;
 
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import pkqb.enums.RubricQuestionTypeEnum;
@@ -8,7 +7,6 @@ import pkqb.service.strategy.QuestionExtractStrategy;
 
 import java.util.regex.Matcher;
 
-@Slf4j
 @Component
 @Order(2)
 public class FillBlankQuestionStrategy implements QuestionExtractStrategy {
@@ -26,7 +24,6 @@ public class FillBlankQuestionStrategy implements QuestionExtractStrategy {
         if (questionText == null) {
             return null;
         }
-        log.debug("[填空题策略] 处理题目: {}", questionText);
         
         QuestionExtractResult result = new QuestionExtractResult();
         result.setQuestion(questionText);

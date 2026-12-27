@@ -58,7 +58,7 @@ public class WebConfig implements WebMvcConfigurer {
                 .addPathPatterns("/**")
                 .excludePathPatterns(
                         "/api/auth/**",
-                        "/api/admin/auth/**",
+                        "/api/admin/auth/login", "/api/admin/auth/logout",
                         "/swagger-ui/**",
                         "/swagger-ui.html",
                         "/v3/api-docs/**",
@@ -71,6 +71,6 @@ public class WebConfig implements WebMvcConfigurer {
         // 管理端权限拦截器（在JWT之后执行，校验 role=1）
         registry.addInterceptor(adminInterceptor)
                 .addPathPatterns("/api/admin/**")
-                .excludePathPatterns("/api/admin/auth/**");
+                .excludePathPatterns("/api/admin/auth/login", "/api/admin/auth/logout");
     }
 }

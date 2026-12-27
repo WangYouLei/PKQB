@@ -8,6 +8,7 @@ import org.springframework.ai.content.Media;
 import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.util.MimeType;
+import pkqb.paper.QuestionImages;
 import pkqb.service.OssService;
 
 import java.util.function.BiFunction;
@@ -25,19 +26,18 @@ public class ImageViewTool implements BiFunction<String, ToolContext, String> {
 
     @Override
     public String apply(String imageUrl, ToolContext toolContext) {
-        log.info("[ImageViewTool] 查看图片: {}", imageUrl);
         try {
             String objectKey = ossService.extractObjectKeyFromUrl(imageUrl);
-            if (objectKey == null) {
+            if (!QuestionImages.accepts(objectKey)) {
                 return "无法解析图片地址";
             }
 
-            byte[] imageBytes = ossService.getFile(objectKey);
+            byte[] imageBytes = ossService.downloadLimited(objectKey, QuestionImages.MAX_BYTES).getData();
             if (imageBytes == null || imageBytes.length == 0) {
                 return "图片不存在或无法获取";
             }
 
-            String mimeType = guessMimeType(objectKey);
+            String mimeType = QuestionImages.mimeType(objectKey);
             ChatClient chatClient = ChatClient.builder(visionChatModel).build();
             String description = chatClient.prompt()
                     .user(u -> {
@@ -50,19 +50,12 @@ public class ImageViewTool implements BiFunction<String, ToolContext, String> {
             log.info("[ImageViewTool] 图片分析完成，描述长度: {}", description != null ? description.length() : 0);
             return description != null ? description : "无法识别图片内容";
         } catch (Exception e) {
-            log.error("[ImageViewTool] 查看图片失败: {}", e.getMessage());
-            return "查看图片失败: " + e.getMessage();
+            log.warn("识图失败，异常类型={}", e.getClass().getSimpleName());
+            return "查看图片失败，请稍后重试";
         }
     }
 
-    private String guessMimeType(String objectKey) {
-        if (objectKey.endsWith(".png")) return "image/png";
-        if (objectKey.endsWith(".jpg") || objectKey.endsWith(".jpeg")) return "image/jpeg";
-        if (objectKey.endsWith(".gif")) return "image/gif";
-        if (objectKey.endsWith(".webp")) return "image/webp";
-        return "image/png";
-    }
-
+    /** 创建只允许识别受支持题图的模型工具。 */
     public static FunctionToolCallback createTool(OssService ossService, ChatModel visionChatModel) {
         ImageViewTool tool = new ImageViewTool(ossService, visionChatModel);
         return FunctionToolCallback.builder("image_view", tool)

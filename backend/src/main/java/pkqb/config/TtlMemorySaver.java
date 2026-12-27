@@ -38,6 +38,12 @@ public class TtlMemorySaver extends MemorySaver {
         config.threadId().ifPresent(threadId -> lastActiveAt.put(threadId, System.currentTimeMillis()));
     }
 
+    /** 单轮会话已持久化或取消后立即释放该次调用的临时检查点。 */
+    public void releaseThread(String threadId) {
+        remove(threadId);
+        lastActiveAt.remove(threadId);
+    }
+
     /**
      * 淘汰超过TTL未活跃的会话checkpoint
      *

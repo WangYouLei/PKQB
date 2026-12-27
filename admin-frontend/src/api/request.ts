@@ -1,34 +1,37 @@
 import axios, { type AxiosResponse } from 'axios'
 import type { Result } from '@/types'
+import { clearAdminSession, currentAdminToken, readAdminToken } from '@/session'
 
 const request = axios.create({
   baseURL: '/api',
   timeout: 30000
 })
 
-// 请求拦截：注入 token
-request.interceptors.request.use((config) => {
-  const token = localStorage.getItem('admin_token')
-  if (token) {
-    config.headers['token'] = token
+function isLogin(url?: string) {
+  return url?.split('?')[0] === '/admin/auth/login'
+}
+
+request.interceptors.request.use(config => {
+  if (!isLogin(config.url)) {
+    const token = currentAdminToken()
+    if (!token || token !== readAdminToken()) throw new Error('管理端登录状态已变化，请重新登录')
+    config.headers.token = token
   }
   return config
 })
 
-// 响应拦截：401 跳登录
 request.interceptors.response.use(
-  (response: AxiosResponse) => response,
-  (error) => {
-    // 登录接口的 401 表示账号密码错误，不应触发“登录已过期”跳转
-    // config.url 保存调用时的相对路径（如 /admin/auth/login），用前缀精确匹配避免误伤其他接口
-    const url = String(error.config?.url || '')
-    const isLoginRequest = url === '/admin/auth/login' || url.startsWith('/admin/auth/login?')
-    if (error.response?.status === 401 && !isLoginRequest) {
-      localStorage.removeItem('admin_token')
-      localStorage.removeItem('admin_userId')
-      localStorage.removeItem('admin_username')
-      localStorage.removeItem('admin_role')
-      window.location.href = '/login'
+  (response: AxiosResponse) => {
+    if (!isLogin(response.config.url) && response.config.headers.token !== readAdminToken()) {
+      throw new Error('已切换管理账号，请刷新页面')
+    }
+    return response
+  },
+  error => {
+    const config = error.config
+    if (error.response?.status === 401 && !isLogin(config?.url)
+      && clearAdminSession(String(config?.headers?.token || ''))) {
+      window.location.replace(import.meta.env.BASE_URL + 'login')
     }
     return Promise.reject(error.response?.data || error)
   }

@@ -9,11 +9,9 @@ import com.alibaba.cloud.ai.graph.agent.hook.summarization.SummarizationHook;
 import com.alibaba.cloud.ai.graph.checkpoint.savers.MemorySaver;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ChatModel;
-import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.stereotype.Component;
+import pkqb.knowledge.KnowledgeRetrieval;
 import pkqb.pojo.entity.ModelsEntity;
-import pkqb.service.DashScopeRerankService;
-import pkqb.service.RagDataIsolationService;
 
 import java.util.List;
 import java.util.Map;
@@ -74,19 +72,13 @@ public class ReactAgentUserConfig {
 
     private final ModelProviderFactory modelProviderFactory;
     private final MemorySaver memorySaver;
-    private final VectorStore vectorStore;
-    private final DashScopeRerankService rerankService;
-    private final RagDataIsolationService dataIsolationService;
+    private final KnowledgeRetrieval retrieval;
 
     public ReactAgentUserConfig(ModelProviderFactory modelProviderFactory, MemorySaver memorySaver,
-                                VectorStore vectorStore,
-                                DashScopeRerankService rerankService,
-                                RagDataIsolationService dataIsolationService) {
+                                KnowledgeRetrieval retrieval) {
         this.modelProviderFactory = modelProviderFactory;
         this.memorySaver = memorySaver;
-        this.vectorStore = vectorStore;
-        this.rerankService = rerankService;
-        this.dataIsolationService = dataIsolationService;
+        this.retrieval = retrieval;
     }
 
     public ReactAgent createUserChatReactAgent(String apiKey) {
@@ -136,13 +128,13 @@ public class ReactAgentUserConfig {
         SummarizationHook userHook = createUserSummarizationHook(chatModel);
 
         ModelCallLimitHook limitHook = ModelCallLimitHook.builder().runLimit(1).build();
-        RagAgentHook ragHook = new RagAgentHook(vectorStore, rerankService, dataIsolationService);
+        RagAgentHook ragHook = new RagAgentHook(retrieval);
         return ReactAgent.builder()
                 .name("rag_agent_user")
                 .model(chatModel)
                 .systemPrompt(AiConstants.RAG_SYSTEM_PROMPT)
                 .tools()
-                .hooks(ragHook, limitHook)
+                .hooks(ragHook, userHook, limitHook)
                 .interceptors(new RAGContextInterceptor())
                 .saver(memorySaver)
                 .build();
@@ -157,13 +149,13 @@ public class ReactAgentUserConfig {
         SummarizationHook userHook = createUserSummarizationHook(chatModel);
 
         ModelCallLimitHook limitHook = ModelCallLimitHook.builder().runLimit(1).build();
-        RagAgentHook ragHook = new RagAgentHook(vectorStore, rerankService, dataIsolationService);
+        RagAgentHook ragHook = new RagAgentHook(retrieval);
         return ReactAgent.builder()
                 .name("rag_agent_user")
                 .model(chatModel)
                 .systemPrompt(AiConstants.RAG_SYSTEM_PROMPT)
                 .tools()
-                .hooks(ragHook, limitHook)
+                .hooks(ragHook, userHook, limitHook)
                 .interceptors(new RAGContextInterceptor())
                 .saver(memorySaver)
                 .build();

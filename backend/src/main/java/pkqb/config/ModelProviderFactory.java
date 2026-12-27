@@ -83,10 +83,9 @@ public class ModelProviderFactory {
             return getDefaultProvider();
         }
 
-        ModelProvider provider = providerMap.get(channel.toLowerCase());
+        ModelProvider provider = providerMap.get(channel.toLowerCase(java.util.Locale.ROOT));
         if (provider == null) {
-            log.warn("[ModelProviderFactory] 不支持的渠道: {}，使用默认渠道: {}", channel, defaultChannel);
-            return getDefaultProvider();
+            throw new IllegalArgumentException("当前服务不支持渠道 " + channel);
         }
         return provider;
     }
@@ -152,7 +151,7 @@ public class ModelProviderFactory {
      * 检查是否支持指定渠道
      */
     public boolean isChannelSupported(String channel) {
-        return providerMap.containsKey(channel.toLowerCase());
+        return channel != null && providerMap.containsKey(channel.toLowerCase(java.util.Locale.ROOT));
     }
 
     /**
